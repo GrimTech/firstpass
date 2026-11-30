@@ -434,11 +434,8 @@ class FirstPass:
         else:
             for k, p in rules.items():
                 call = brain.band(p, self.cfg.sure)
-                why = f": {brain.explain(k, parts)}" if parts and brain.explain(k, parts) else ""
-                if call == "unsure":
-                    out.append(f"{RULE_LABELS[k]}? ({round(p * 100)}%{why})")
-                elif call == "fail":
-                    out.append(f"{RULE_LABELS[k]}: probably not ({round(p * 100)}%{why})")
+                if call in ("unsure", "fail"):
+                    out.append(brain.plain_reason(k, RULE_LABELS[k], p, call, parts))
         failed = {c["id"] for c in found if c["result"] == "fail"}
         if "secrets" in failed:
             out.append("possible secret committed to the repo")

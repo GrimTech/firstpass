@@ -121,6 +121,17 @@ Every yes or no needs {sure} confidence; anything less is left for a human.</p>
 </main></body></html>"""
 
 
+def _when(iso: str | None) -> str:
+    """'30 Nov, 04:31 UTC' from an ISO time."""
+    if not iso:
+        return "never"
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(iso).strftime("%d %b, %H:%M UTC").lstrip("0")
+    except ValueError:
+        return iso[:16]
+
+
 def render(agent: FirstPass, private: bool) -> str:
     st, cfg = agent.store, agent.cfg
     entries = st.entries()
@@ -141,7 +152,7 @@ def render(agent: FirstPass, private: bool) -> str:
             need = "; ".join(e.get("needs_human") or [])
             rows.append(f'<tr><td><a href="{link}">{html.escape(title(e))}</a><br><span class="mut">'
                         f'{html.escape(e.get("one_liner") or "")}</span>'
-                        + (f'<div class="need">Needs you: {html.escape(need)}</div>' if need else "")
+                        + (f'<div class="need">For a judge to check: {html.escape(need)}</div>' if need else "")
                         + f"</td>{cells}</tr>")
         heads = "".join(f'<th class="c">{RULE_LABELS[k]}</th>' for k in RULES)
         body += (f"<h2>Entries, in the order found</h2><table><tr><th>Entry</th>{heads}</tr>"
@@ -151,9 +162,12 @@ def render(agent: FirstPass, private: bool) -> str:
             ev.append(f"<tr><td class='mut'>{x['at'][5:16].replace('T', ' ')}</td><td>{x['kind']}</td>"
                       f"<td><code>{html.escape(x['detail'][:160])}</code></td></tr>")
         body += "<h2>Activity</h2><table>" + "".join(ev) + "</table>"
-    models = "mock models" if cfg.mock else f"writes with {cfg.llm_provider.capitalize()}, decides with " + (
-        "Jev" if cfg.decider == "jev" else "an LLM stand-in for Jev")
-    return PAGE.format(event=html.escape(cfg.event_name), last=html.escape((st.get("last_sync") or "never")[:16]),
+    provider = {"openrouter": "OpenRouter", "ollama": "Ollama"}.get(cfg.llm_provider, cfg.llm_provider)
+    model = (cfg.openrouter_model if cfg.llm_provider == "openrouter" else cfg.ollama_model).split("/")[-1]
+    models = "mock models" if cfg.mock else (
+        f"summaries by {model} on {provider} · rule calls by " + ("Jev (TypeSafe)" if cfg.decider == "jev"
+                                                                  else "an LLM stand-in for Jev"))
+    return PAGE.format(event=html.escape(cfg.event_name), last=html.escape(_when(st.get("last_sync"))),
                        models=html.escape(models), tiles=tiles, private=body, sure=f"{round(cfg.sure * 100)}%")
 
 

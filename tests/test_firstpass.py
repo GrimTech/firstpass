@@ -269,7 +269,9 @@ class Mail(unittest.TestCase):
         self.mail.deliver("Judge <judge@example.com>", "check this", "https://github.com/new/one")
         self.agent.sync(find=False)
         self.assertEqual(len(self.mail.outbox), 1)
-        self.assertIn("Added and checked 1 entry", self.mail.outbox[0]["text"])
+        self.assertIn("Thanks, I added this entry and checked it", self.mail.outbox[0]["text"])
+        self.assertIn("runs on a Sprite", self.mail.outbox[0]["text"])
+        self.assertNotIn("%:", self.mail.outbox[0]["text"])  # no raw breakdown in a reply
         self.assertIsNotNone(self.agent.store.entry_by_key("gh:new/one")["box_dossier_id"])
 
     def test_questions(self):

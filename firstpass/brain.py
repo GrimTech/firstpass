@@ -152,6 +152,50 @@ def combine(parts: dict[str, float], connector_evidence: str = "") -> dict[str, 
     }
 
 
+def _and(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def plain_reason(rule: str, label: str, p: float, call: str, parts: dict[str, float] | None) -> str:
+    """A rule a judge should look at, in words: "Acts on its own: unclear (29% likely). No schedule,
+    webhook or polling loop found in the code." The numbers behind it stay in the dossier."""
+    head = f"{label}: {'unclear' if call == 'unsure' else 'probably not'} ({round(p * 100)}% likely)"
+    why = _why(rule, p, parts or {})
+    return f"{head}. {why}" if why else head
+
+
+def _why(rule: str, p: float, parts: dict[str, float]) -> str:
+    g = parts.get
+    if not parts:
+        return ""
+    if rule == "acts_on_its_own":
+        kinds = (("schedule", "a schedule"), ("webhook", "a webhook"), ("loop", "a polling loop"))
+        found = [n for k, n in kinds if (g(k) or 0) >= 0.8]
+        maybe = [n for k, n in kinds if 0.5 <= (g(k) or 0) < 0.8]
+        if found and (g("real_work") or 1) < 0.5:
+            return f"It has {_and(found)}, but seems to act only when someone asks it to."
+        if found:
+            return f"Found {_and(found)}, but not clearly doing work on its own."
+        if maybe:
+            return f"Possibly {_and(maybe)}; the code doesn't make it clear."
+        return "No schedule, webhook or polling loop found in the code; it may only run when someone uses it."
+    if rule == "uses_connector":
+        if (g("gateway_call") or 0) < 0.5:
+            return "No calls through the Sprites connector gateway found in the code."
+        if (g("gateway_core") or 1) < 0.5:
+            return "The gateway shows up only in setup, test or docs code, not in what the agent does."
+        return "There are gateway calls, but it's unclear which services the agent really uses."
+    if rule == "runs_on_sprite":
+        if (g("elsewhere") or 0) >= 0.5:
+            return "It looks like it runs somewhere other than a Sprite, such as locally or on another host."
+        if (g("on_sprite") or 0) < 0.5:
+            return "No sign in the code or README that it's deployed to a Sprite."
+        return "There's Sprite-related code, but not clearly a deployment to a Sprite."
+    if rule == "built_this_week":
+        return "The repo may be older work" + (" resubmitted." if p < 0.5 else ", or its dates are borderline.")
+    return ""
+
+
 def explain(rule: str, parts: dict[str, float]) -> str:
     """'schedule 20%, webhook 61%, ...' for one rule."""
     return ", ".join(f"{PART_LABELS[k]} {round(parts[k] * 100)}%" for k in RULE_PARTS.get(rule, ()) if k in parts)

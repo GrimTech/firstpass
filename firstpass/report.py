@@ -64,7 +64,7 @@ def dossier(e: dict, posts: list[dict], sure: float, decider: str) -> str:
     if e.get("one_liner"):
         lines += [f"> {e['one_liner']}", ""]
     needs = e.get("needs_human") or []
-    lines += ["**Needs you:** " + ("; ".join(needs) if needs else "nothing. Every rule call was clear."), ""]
+    lines += ["**For a judge to check:** " + ("; ".join(needs) if needs else "nothing. Every rule call was clear."), ""]
     if e.get("rules"):
         from .brain import explain
         parts = (e.get("facts") or {}).get("rule_parts") or {}
@@ -148,7 +148,7 @@ def _row(e: dict, link) -> str:
     name = f'<a href="{href}">{name}</a>' if href else name
     why = "; ".join(e.get("needs_human") or [])
     return (f"<li>{name}: {html.escape(e.get('one_liner') or '')}"
-            + (f"<br><span style='color:#a0522d'>Needs you: {html.escape(why)}</span>" if why else "") + "</li>")
+            + (f"<br><span style='color:#a0522d'>For a judge to check: {html.escape(why)}</span>" if why else "") + "</li>")
 
 
 DIGEST_MAX = 25  # per list; the rest are in INDEX.md
@@ -163,7 +163,7 @@ def digest(new: list[dict], needs: list[dict], total: int, index_link: str | Non
     more = lambda xs: [f"- and {len(xs) - DIGEST_MAX} more in the index"] if len(xs) > DIGEST_MAX else []  # noqa: E731
     text = [head]
     if needs:
-        text += ["", "Need you (new or changed):"] + [f"- {title(e)}: {'; '.join(e['needs_human'])}"
+        text += ["", "For a judge to check (new or changed):"] + [f"- {title(e)}: {'; '.join(e['needs_human'])}"
                                                       for e in needs[:DIGEST_MAX]] + more(needs)
     if new:
         text += ["", "New:"] + [f"- {title(e)}: {e.get('one_liner') or ''}" for e in new[:DIGEST_MAX]] + more(new)
@@ -171,7 +171,7 @@ def digest(new: list[dict], needs: list[dict], total: int, index_link: str | Non
         text += ["", f"Index: {index_link}"]
     h = f"<p>{html.escape(head)}</p>"
     if needs:
-        h += ("<p style='margin-bottom:4px'><b>Need you (new or changed)</b></p><ul>"
+        h += ("<p style='margin-bottom:4px'><b>For a judge to check (new or changed)</b></p><ul>"
               + "".join(_row(e, link) for e in needs[:DIGEST_MAX])
               + (f"<li>and {len(needs) - DIGEST_MAX} more in the index</li>" if len(needs) > DIGEST_MAX else "") + "</ul>")
     others = [e for e in new if e not in needs]
@@ -217,13 +217,25 @@ def answer(text: str, entries: list[dict], link, why: dict | None = None, total:
 def added(entries: list[dict], link) -> tuple[str, str]:
     if not entries:
         return answer("I couldn't find a post or GitHub link in that email, so nothing was added.", [], link)
-    head = f"Added and checked {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}:"
-    from .brain import band  # noqa: F401  (rule_calls uses it)
-    why = {}
+    n = len(entries)
+    head = (f"Thanks, I added {'this entry' if n == 1 else f'these {n} entries'} and checked "
+            f"{'it' if n == 1 else 'them'} against the {len(RULES)} rules. A rule is yes or no only at 80% "
+            "confidence; anything less is left for a judge.")
+    text, items = [head, ""], []
     for e in entries:
         calls = rule_calls(e, 0.8)
-        bits = [f"{RULE_LABELS[k]}: {WORD[calls[k]]}" for k in RULES if k in calls]
-        need = "; ".join(e.get("needs_human") or [])
-        why[e["id"]] = ((e.get("one_liner") or "") + ". " if e.get("one_liner") else "") + ", ".join(bits) + (
-            f". Needs you: {need}" if need else ". Nothing needs you.")
-    return answer(head, entries, link, why, len(entries))
+        rules = " · ".join(f"{MARK[calls[k]]} {RULE_LABELS[k][:1].lower() + RULE_LABELS[k][1:]}" for k in RULES if k in calls)
+        need = e.get("needs_human") or []
+        href = link(e["box_dossier_id"]) if e.get("box_dossier_id") else None
+        text += [f"{title(e)}: {e.get('one_liner') or ''}", f"  {rules}",
+                 "  " + ("For a judge to check: " + "; ".join(need) if need else "Nothing for a judge to check."),
+                 *([f"  Full notes: {href}"] if href else []), ""]
+        name = f'<a href="{href}">{html.escape(title(e))}</a>' if href else html.escape(title(e))
+        items.append(
+            f"<li style='margin-bottom:10px'><b>{name}</b>: {html.escape(e.get('one_liner') or '')}"
+            f"<br><span style='color:#555'>{html.escape(rules)}</span><br>"
+            + (f"<span style='color:#a0522d'>For a judge to check: {html.escape('; '.join(need))}</span>" if need
+               else "<span style='color:#2f6f3e'>Nothing for a judge to check.</span>") + "</li>")
+    legend = "✓ yes · ✗ no · ? unclear"
+    return "\n".join(text + [legend]), _wrap(f"<p>{html.escape(head)}</p><ul>{''.join(items)}</ul>"
+                                               f"<p style='color:#777;font-size:12px'>{legend}</p>")
