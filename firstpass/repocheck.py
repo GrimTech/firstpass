@@ -57,6 +57,22 @@ TRIGGERS: dict[str, re.Pattern] = {
                           r"|\bsystemctl\s+enable\b|\bpm2\s+start\b", re.I),
 }
 NEAR = 8  # lines either side of a gateway call
+# Connector names as the Sprites gateway itself lists them (/v1/gateway/list, 2026-11-30). Names that
+# are also common path words (link, meta, era, usable, depot) are left out of path matching.
+PROVIDERS = ("slack_bot", "slack", "github", "discourse", "neon", "box", "apify", "browserbase", "pinecone",
+             "temporal", "agentmail", "blotato", "composio", "kagi", "keenable", "lemonslice", "mnemom", "supabase",
+             "gigapipe", "digitalocean", "upstash", "exa", "firecrawl", "linkup", "steel", "parasail", "fireworks",
+             "huggingface", "deepgram", "elevenlabs", "vocalbridge", "ollama", "openai", "typesafe", "anthropic",
+             "gemini", "resend", "nebius_jobs", "s3_object_store", "senselab", "tigris", "custom_api", "assemblyai",
+             "granola", "linear", "notion", "nscale", "pushover", "sentry", "stripe", "tavily", "zerogpu", "openrouter")
+# A service named as a path segment in a string: "/pinecone/", f"{GW}/box/...", `${gw}/agentmail/`.
+PROVIDER_PATH = re.compile(r"(?:[\"'`}]|\+\s*[\"'`])\s*/(" + "|".join(PROVIDERS) + r")(?=[/\"'`?])", re.I)
+# A line that makes an HTTP request.
+HTTP_CALL = re.compile(
+    r"\brequests\.(?:get|post|put|patch|delete|request)\(|\bhttpx\.\w+\("
+    r"|\b\w*(?:client|session|http|api|gw|gateway|req)\w*\.(?:get|put|patch|delete|request|fetch)\("
+    r"|\.post\(|\bfetch\(|\burlopen\(|urllib\.request\.Request\(|\baxios\b"
+    r"|\bhttp\.(?:request|get)\(|\bcurl\s+-|\bnet\.request\(|\bky\(|\bgot\(", re.I)
 LOOP = re.compile(r"^\s*(?:while\s*\(?\s*(?:True|true|1)\s*\)?\s*[:{]?|for\s*\{|for\s*\(\s*;;\s*\)|loop\s*\{)", re.M)
 SLEEP = re.compile(r"time\.sleep\(|asyncio\.sleep\(|await\s+(?:sleep|delay|setTimeout)\(|time\.Sleep\(|"
                    r"tokio::time::sleep|Thread\.sleep\(|setTimeout\(|\.wait\(\s*\d", re.I)
@@ -95,6 +111,15 @@ LOOSE: dict[str, re.Pattern] = {
         "Firecrawl": "firecrawl", "Linkup": "linkup", "Steel": "steel", "Sentry": "sentry", "Linear": "linear",
         "Resend": "resend", "Pushover": "pushover", "Upstash": "upstash", "Neon": "neon",
         "OpenRouter": "openrouter", "Anthropic": "anthropic", "OpenAI": "openai", "Slack": "slack",
+        # The rest of the Sprites gateway's own connector list (/v1/gateway/list, 2026-11-30).
+        "Gemini": "gemini", "Notion": "notion", "Stripe": "stripe", "Supabase": "supabase", "Deepgram": "deepgram",
+        "ElevenLabs": "elevenlabs", "AssemblyAI": "assemblyai", "Browserbase": "browserbase", "Composio": "composio",
+        "Kagi": "kagi", "Temporal": "temporal", "Tigris": "tigris", "Hugging Face": "huggingface",
+        "Fireworks": "fireworks", "Discourse": "discourse", "DigitalOcean": "digitalocean", "Granola": "granola",
+        "Nscale": "nscale", "Blotato": "blotato", "Keenable": "keenable", "LemonSlice": "lemonslice",
+        "Mnemom": "mnemom", "Gigapipe": "gigapipe", "Parasail": "parasail", "VocalBridge": "vocalbridge",
+        "Nebius Jobs": "nebius_jobs", "S3 Object Store": "s3_object_store", "Senselab": "senselab",
+        "ZeroGPU": "zerogpu", "Custom API": "custom_api",
     }.items()
 }
 ENV_KEY = re.compile(
@@ -149,6 +174,7 @@ def scan_tarball(data: bytes, hint: str = "", file_rx: str = "") -> dict:
         "readme": "", "readme_path": None, "license": False, "tests": False, "dockerfile": False,
         "gateway": [], "gateway_providers": {}, "sprite": {}, "checkpoints": [], "schedule": [],
         "triggers": {"schedule": [], "webhook": [], "loop": [], "service": []},
+        "gateway_calls": [], "gateway_paths": {}, "connector_evidence": "none",
         "connectors": {}, "connectors_code": {}, "connectors_near_gateway": {}, "gateway_discovery": None,
         "env_keys": {}, "secrets": [], "secrets_fixtures": [], "env_files": [], "injection": [], "injection_quoted": [], "sprite_urls": [],
         "skipped_large": 0, "event_hints": [], "event_files": [],
@@ -200,7 +226,24 @@ def scan_tarball(data: bytes, hint: str = "", file_rx: str = "") -> dict:
     facts["file_list"] = files[:400]
     facts["languages"] = dict(langs.most_common(6))
     facts["gateway"].sort(key=lambda h: h["kind"] != "code")  # real code first, config second
+    facts["connector_evidence"] = connector_strength(facts)
     return facts
+
+
+def connector_strength(f: dict) -> str:
+    """How sure the code alone makes "it calls a connector": strong, medium, weak or none.
+
+    strong: a file that uses the gateway makes HTTP requests, and a service is named in a gateway path.
+    medium: the gateway is in code, with a service named next to it (no request seen).
+    weak:   the gateway appears only in config or deploy files.
+    """
+    in_code = any(h.get("kind") == "code" for h in f.get("gateway") or [])
+    named = bool(f.get("gateway_providers") or f.get("gateway_paths"))
+    if in_code and named and f.get("gateway_calls"):
+        return "strong"
+    if in_code and (named or f.get("connectors_near_gateway")):
+        return "medium"
+    return "weak" if f.get("gateway") else "none"
 
 
 FIXTURE_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|fixtures?|mocks?|examples?|samples?|demo\w*|testdata)(/|$)"
@@ -212,6 +255,9 @@ SNAPSHOT_PATH = re.compile(r"(?i)(^|/)(snapshots?|evidence|openapi|vendor\w*|thi
 CONFIG_EXT = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".env"}
 CANON = {name.lower().replace(" ", ""): name for name in CONNECTORS}
 CANON.update({"typesafe": "TypeSafe Jev", "jev": "TypeSafe Jev", "fly": "Fly Machines", "machines": "Fly Machines"})
+CANON.update({k.lower().replace(" ", "").replace("_", ""): k for k in LOOSE})
+CANON.update({"custom_api": "Custom API", "slack_bot": "Slack", "huggingface": "Hugging Face", "nebius_jobs": "Nebius Jobs",
+              "s3_object_store": "S3 Object Store", "elevenlabs": "ElevenLabs", "assemblyai": "AssemblyAI"})
 DISCOVERY = re.compile(r"/v1/gateway/list|gateway_base_url", re.I)
 
 
@@ -287,8 +333,14 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
             i = text.count("\n", 0, m.start()) + 1
             _add(facts["triggers"]["loop"], _hit(path, i, text.splitlines()[i - 1] if i <= text.count("\n") + 1 else m.group(0)), 5)
     if file_has_gateway and kind == "code":
-        # A connector counts only when named within a few lines of a gateway call.
         lines = text.splitlines()
+        for i, line in enumerate(lines, 1):
+            line = line[:2000]
+            for m in PROVIDER_PATH.finditer(line):
+                facts["gateway_paths"].setdefault(CANON.get(m.group(1).lower(), m.group(1).capitalize()), f"{path}:{i}")
+            if HTTP_CALL.search(line) and not line.lstrip().startswith(("#", "//", "*")):
+                _add(facts["gateway_calls"], _hit(path, i, line), 8)
+        # A connector counts only when named within a few lines of a gateway call.
         near = sorted({j for g in gw_lines for j in range(max(1, g - NEAR), min(len(lines), g + NEAR) + 1)})
         for name, rx in LOOSE.items():
             j = next((j for j in near if rx.search(lines[j - 1][:2000])), None)

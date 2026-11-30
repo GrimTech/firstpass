@@ -88,6 +88,11 @@ def _evidence(facts: dict | None, checks: list[dict], claims: list[dict], posts:
         "triggers_in_code": {k: [f"{h['at']}: {h['text']}" for h in v]
                              for k, v in (code.get("triggers") or {}).items() if v} or "none found",
         "schedule_hints_in_code": [f"{h['at']}: {h['text']}" for h in code.get("schedule", [])[:5]],
+        "connector_evidence": {
+            "strength_by_code": code.get("connector_evidence", "none"),
+            "requests_in_gateway_files": [f"{h['at']}: {h['text']}" for h in code.get("gateway_calls", [])[:6]],
+            "services_in_gateway_paths": code.get("gateway_paths") or {},
+        },
         "gateway_lines": [f"{h['at']} ({h.get('kind', 'code')}): {h['text']}" for h in code.get("gateway", [])[:6]],
         "sprite_signals": code.get("sprite", {}),
         "posts": [_clip(p.get("text") or "", 600) for p in posts[:3]],
@@ -119,11 +124,12 @@ PARTS: dict[str, str] = {
     "weird": "Would most people call this agent strange, whimsical or delightfully odd "
              "(a candidate for a 'strangest agent' award)?",
 }
-PART_LABELS = {"on_sprite": "runs on a Sprite", "elsewhere": "runs only elsewhere", "gateway_call": "calls the gateway",
+PART_LABELS = {"gateway_call_by_code": "request to a named service seen in code", "on_sprite": "runs on a Sprite", "elsewhere": "runs only elsewhere", "gateway_call": "calls the gateway",
                "gateway_core": "gateway is core", "built_this_week": "built this week", "schedule": "schedule",
                "webhook": "webhook", "loop": "loop", "real_work": "does real work", "weird": "weird"}
 # Which parts each rule is made of, for showing judges why.
-RULE_PARTS = {"runs_on_sprite": ("on_sprite", "elsewhere"), "uses_connector": ("gateway_call", "gateway_core"),
+RULE_PARTS = {"runs_on_sprite": ("on_sprite", "elsewhere"),
+              "uses_connector": ("gateway_call_by_code", "gateway_call", "gateway_core"),
               "built_this_week": ("built_this_week",), "acts_on_its_own": ("schedule", "webhook", "loop", "real_work")}
 
 
@@ -131,11 +137,17 @@ def _veto(p: float, v: float) -> float:
     return p if v >= 0.5 else min(p, v)
 
 
-def combine(parts: dict[str, float]) -> dict[str, float]:
+# When the code itself shows a request through the gateway to a named service, that fact
+# is decided by code, not asked: "calls the gateway" is then at least this sure.
+STRONG_GATEWAY = 0.95
+
+
+def combine(parts: dict[str, float], connector_evidence: str = "") -> dict[str, float]:
     p = lambda k: parts.get(k, 0.5)  # noqa: E731
+    call = max(p("gateway_call"), STRONG_GATEWAY) if connector_evidence == "strong" else p("gateway_call")
     return {
         "runs_on_sprite": min(p("on_sprite"), 1 - p("elsewhere")),
-        "uses_connector": _veto(p("gateway_call"), p("gateway_core")),
+        "uses_connector": _veto(call, p("gateway_core")),
         "built_this_week": p("built_this_week"),
         "acts_on_its_own": _veto(max(p("schedule"), p("webhook"), p("loop")), p("real_work")),
         "weird": p("weird"),
@@ -161,7 +173,10 @@ def judge_rules(jev, facts, checks, claims, posts, summary, event: str = "") -> 
     questions = {k: {"type": "noul", "instructions": q} for k, q in PARTS.items()}
     ans = jev.decide(state, questions)
     parts = {k: min(max(float((ans.get(k) or {}).get("noul", 0.5)), 0.0), 1.0) for k in questions}
-    return {**combine(parts), "parts": parts}
+    strength = ((facts or {}).get("code") or {}).get("connector_evidence", "")
+    if strength == "strong":
+        parts["gateway_call_by_code"] = 1.0  # shown to judges: decided from the code, not asked
+    return {**combine(parts, strength), "parts": parts}
 
 
 def band(p: float, sure: float) -> str:

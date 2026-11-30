@@ -350,6 +350,29 @@ class Mail(unittest.TestCase):
             "schedule": [".github/workflows/tick.yml:3"], "webhook": ["server.py:1"],
             "loop": ["worker.py:2"], "service": ["deploy.sh:1"]})
 
+    def test_connector_evidence_strength(self):
+        strong = scan_tarball(fakes.make_tarball("r-abc", {"app/gateway.py": (
+            'import os, requests\n'
+            'class SpritesGatewayError(Exception): pass\n'
+            'GW = os.environ.get("GATEWAY_BASE", "https://api.sprites.dev/v1/gateway")\n'
+            'def save(doc):\n'
+            '    url = f"{GW}/pinecone/{os.environ[\'PC_ID\']}/vectors/upsert"\n'
+            '    return requests.post(url, json=doc)\n'
+            'def mail(m):\n'
+            '    return requests.post(GW + "/agentmail/abc/v0/inboxes/x/messages/send", json=m)\n')}))
+        self.assertEqual(strong["connector_evidence"], "strong")
+        self.assertEqual(set(strong["gateway_paths"]), {"Pinecone", "AgentMail"})
+        self.assertEqual([h["at"] for h in strong["gateway_calls"]], ["app/gateway.py:6", "app/gateway.py:8"])
+        medium = scan_tarball(fakes.make_tarball("r-abc", {
+            "src/config.ts": 'export const gateway = "https://api.sprites.dev/v1/gateway"; // box client below\nconst box = 1\n'}))
+        self.assertEqual(medium["connector_evidence"], "medium")
+        weak = scan_tarball(fakes.make_tarball("r-abc", {"fly.toml": 'GATEWAY = "https://api.sprites.dev/v1/gateway"\n'}))
+        self.assertEqual(weak["connector_evidence"], "weak")
+        self.assertEqual(scan_tarball(fakes.make_tarball("r-abc", {"a.py": "print(1)\n"}))["connector_evidence"], "none")
+        from firstpass.brain import combine
+        self.assertEqual(combine({"gateway_call": 0.6, "gateway_core": 0.7}, "strong")["uses_connector"], 0.95)
+        self.assertEqual(combine({"gateway_call": 0.6, "gateway_core": 0.7}, "medium")["uses_connector"], 0.6)
+
     def test_connectors_must_sit_next_to_the_gateway(self):
         far = "\n".join(["x = 1"] * 30)
         f = scan_tarball(fakes.make_tarball("r-abc", {

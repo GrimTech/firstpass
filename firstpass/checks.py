@@ -121,6 +121,8 @@ def connectors_via_gateway(code: dict) -> dict[str, str]:
     at runtime (/v1/gateway/list), named anywhere in the code.
     """
     via = dict(code.get("gateway_providers") or {})
+    for k, v in (code.get("gateway_paths") or {}).items():
+        via.setdefault(k, v)
     for k, v in (code.get("connectors_near_gateway") or {}).items():
         via.setdefault(k, v)
     if code.get("gateway_discovery"):

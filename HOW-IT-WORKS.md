@@ -111,6 +111,7 @@ This is where the time goes: about 10 seconds per entry.
 2. **Scan it.** It looks for the following:
    - the gateway address;
    - Sprite-specific code (`sprite-env`, the Sprite CLI, `*.sprites.app` URLs);
+   - in files that use the gateway: the lines that actually make HTTP requests, and service names used as gateway path segments (`f"{GW}/pinecone/..."`, `GW + "/box/"`), checked against the gateway's own list of 57 connectors. From that, code grades the connector evidence: **strong** (a request, plus a named service in a gateway path), **medium** (the gateway in code with a service named next to it), **weak** (only in config or deploy files) or **none**;
    - which connectors are named within 8 lines of a gateway call (files under `docs/`, `mockups/`, `landing/` and marketing-site folders don't count);
    - what wakes it, by kind: schedules (cron in code or in GitHub Actions, `setInterval`, scheduler libraries), webhook routes (`/hook`, `/webhook`, `/inbound`...), forever-loops that sleep between rounds, and `sprite-env services`;
    - key-shaped strings and committed `.env` files (the value is never copied);
@@ -192,7 +193,8 @@ The bottleneck is waiting on the model: two calls per entry (summary, then rules
 
 ## 7. What isn't finished
 
-- **Connector detection is still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
+- **Connector detection reads code, it doesn't watch it run.** When the code shows a request through the gateway to a named service, code decides "calls the gateway" (95%) instead of asking Jev, because Jev hedged at 60 to 75% when it was shown only class names and imports. Before this, "uses a connector" was the one rule the split questions made worse: 26 of 58 test entries unsure, against 18 with broad questions. With request lines shown and strong evidence settled by code, it was 20. A connector reached only through a helper in another file, or a URL built at runtime, can still be missed.
+- **Connector names are still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
 - **Claim sorting depends on the writer model.** A claim like "runs on Fly.io Sprites; uses four connectors" used to be filed as a connector called "Fly.io Sprites" and marked not found. Such claims are now tested against the Sprite checks and the connector count, so Doris's gets "partly: 3 connectors seen". Other odd phrasings may still slip through.
 - **Some rules are hard to settle from code.** 197 of 292 entries need a human. The commonest reasons are "acts on its own" (121 entries, counting both "probably not" and "unsure"), "uses a connector" (92) and a claim the code contradicts (50). Splitting Jev's questions cut the unsure rule calls by a quarter (199 to 150 on the same 283 entries), and "acts on its own" by a third (91 to 62), but it's still the hardest rule: many agents are triggered by something outside their repo.
 - **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.

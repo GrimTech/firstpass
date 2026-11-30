@@ -58,7 +58,7 @@ FIRSTPASS_DATA_DIR=~/.firstpass-myevent python -m firstpass setup   # own Box fo
 | Find entry write-ups on the Fly.io forum and Bluesky | their public search (only those hosts are fetched) |
 | Sort posts into entries and chatter | **Jev** (TypeSafe), one call per batch of posts |
 | Read each repo's code, in memory, never run | **GitHub** + codeload |
-| Code checks with `path:line` evidence: gateway calls, Sprite-specific code, connectors next to gateway calls, schedules / webhooks / loops, committed secrets, text aimed at AI judges, a live `*.sprites.app` URL | code |
+| Code checks with `path:line` evidence: gateway calls and the HTTP requests behind them, services named in gateway paths (from the gateway's own list of connectors), Sprite-specific code, schedules / webhooks / loops, committed secrets, text aimed at AI judges, a live `*.sprites.app` URL | code |
 | Summarise the entry and list what it *claims* | **OpenRouter** (`google/gemma-4-31b-it`) |
 | Test each claim against the code ("no API keys" vs `process.env.OPENAI_API_KEY`) | code |
 | Score the rules | **Jev** (TypeSafe), with Jev through **OpenRouter** as automatic backup |
