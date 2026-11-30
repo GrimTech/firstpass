@@ -1,0 +1,238 @@
+# How First Pass works
+
+First Pass is a hackathon judge's assistant. It finds every Hacksgiving entry on its own, reads each entry's code, works out whether the entry meets the four rules, and writes up what it found. When it can't decide something with at least 80% confidence, it hands that question to a human judge instead of guessing.
+
+Figures in this document were measured on the live Sprite on 27 November 2026.
+
+---
+
+## 1. Terms
+
+Read this once. Everything after it uses these words with these meanings.
+
+### Where it runs
+
+- **Fly.io**: the company running the hackathon, and the cloud that hosts First Pass.
+- **Sprite**: a small Linux computer on Fly.io that keeps its files between runs and goes to sleep when nothing is talking to it. First Pass lives on one Sprite, named `firstpass`, at `https://firstpass-45q4.sprites.app`.
+- **Service**: the program the Sprite keeps running: `python3 -m firstpass serve`, a small web server on port 8080. When a request arrives at the Sprite's URL, the Sprite wakes up and hands the request to this service.
+- **Timer**: a separate tiny Fly app, `firstpass-timer-45q4`. Its one job is to send a request to `/hook/tick` on the Sprite once an hour, so First Pass wakes up and works even when nobody is using it.
+- **Webhook**: a request one service sends to another to say "something happened". AgentMail sends one to `/hook/mail` whenever an email arrives. First Pass never trusts what a webhook says; it treats it purely as a wake-up call and then reads the inbox itself.
+
+### Connectors and the gateway
+
+- **Connector**: a link between a Sprite and an outside service (Box, GitHub and so on) that you set up once in the Sprites dashboard. You sign in to the service there, and the login stays with Fly.io.
+- **Gateway**: the address on Fly.io that the Sprite sends connector requests to: `https://api.sprites.dev/v1/gateway/<service>/<connection id>/...`. The gateway adds the login and forwards the request. So **no passwords or API keys exist on the Sprite**. That's the point of connectors, and one of the hackathon rules is that an entry must use at least one.
+- **Label**: a tag on a Sprite, such as `app:firstpass`. Each connector has a list of labels, and only a Sprite carrying *every* label on that list may use the connector. The `firstpass` Sprite carries `app:firstpass` and `app:shoebox`, because the shared connectors still list only `app:shoebox`.
+
+### What First Pass handles
+
+- **Post**: anything that might be an entry: a GitHub repo, a forum topic, a Bluesky post, or a link a judge emailed in. Every source is turned into the same shape: URL, author, text and links.
+- **Entry**: one hackathon project. Several posts can belong to one entry; a repo and the forum topic announcing it, for example.
+- **Chatter**: a post that mentions Hacksgiving but isn't an entry ("anyone joining office hours?"). Kept, but set aside.
+- **Rule**: one of the four hackathon requirements: *runs on a Sprite*, *uses a connector*, *built this week* (23 to 29 November) and *acts on its own* (on a schedule, a webhook or a loop).
+- **Check**: one fact First Pass establishes from the code itself, such as "calls the gateway", "no secrets committed" or "has a README". Checks are evidence; rules are verdicts.
+- **Claim**: something the entrant says about their project ("uses four connectors", "no keys anywhere"). First Pass compares each claim with the code and marks it *backed*, *contradicted*, *not found* or *not checked*.
+
+### How it decides
+
+- **Probability**: for each rule, a number from 0 to 1 for "how likely is this a yes".
+- **Band**: what the probability turns into. 0.8 or more is **yes**, 0.2 or less is **no**, and anything in between is **needs a human**. The 0.8 is a setting called `sure`.
+- **Needs a human**: a statement about First Pass, not about the project. It means First Pass couldn't settle a rule, or found something odd (a claim the code contradicts, a possible secret), and a judge should look.
+- **Weird**: a probability for "would people call this delightfully strange?", kept for the "strangest agent" award.
+- **Model**: the AI language model First Pass uses to read text: `google/gemma-4-31b-it`, reached through OpenRouter.
+- **Jev**: TypeSafe's decision model. Given evidence and yes/no questions, it returns calibrated probabilities, not prose. First Pass asks Jev through the **TypeSafe connector** first. If that call fails or comes back incomplete, it asks the same question to the same Jev (`typesafe/jev-1.14`) through the **OpenRouter connector**. Both were tested live on 30 November and gave 0.77 and 0.76 on the same question.
+
+### Its own pieces
+
+- **Pass**: one round of work (find, read mail, check, write up). Section 3 covers it step by step.
+- **Dossier**: the write-up for one entry, a Markdown file `dossier.md` in Box, next to a `checks.json` with the raw results.
+- **INDEX.md**: one Box file listing every entry with its four rule results, rewritten after every pass that changes something.
+- **Digest**: the daily email summary, sent on the first pass after 8am Lagos time.
+- **Store**: First Pass's own database, a single SQLite file at `~/.firstpass/firstpass.db` on the Sprite (1.1 MB). Every entry, post, result and event lives here. Box, Pinecone and the emails are all copies written out *from* it.
+
+---
+
+## 2. The shape of the whole thing
+
+1. **Wake up**: the hourly timer, AgentMail's webhook or a restart starts a pass.
+2. **Find**: search GitHub, the Fly forum and Bluesky for new posts, and sort entries from chatter.
+3. **Read mail**: answer judges' questions and add any links they forwarded.
+4. **Check**: for up to 60 waiting entries, read the code, run the checks, test the claims and score the rules.
+5. **Write up**: dossier and `checks.json` to Box, the entry to Pinecone, `INDEX.md` refreshed.
+6. **Report**: the daily digest, if it's due.
+7. **Sleep**: the Sprite goes idle until the next wake-up.
+
+The hard part is step 4: deciding, from code alone, whether a project meets rules written in plain English. Everything else is bookkeeping.
+
+---
+
+## 3. Stage by stage
+
+### Wake up
+
+A Sprite runs only while it's serving a web request, so First Pass needs a reason to wake up. There are three:
+- **Timer:** the Fly app sends `POST /hook/tick` every hour.
+- **Mail:** AgentMail sends `POST /hook/mail` within seconds of an email arriving.
+- **Restart:** a pass also runs whenever the service restarts.
+
+*Trap:* a Sprite stops a program that runs longer than the request that woke it, so a 4-minute pass could be frozen halfway. To stay awake, First Pass keeps a request open to its own URL (`/hold`) for the whole pass.
+
+*Trap:* the AgentMail connector refuses to create webhooks ("endpoint is not supported by the AgentMail connector"). Shoebox has the same limit, and both webhooks were added by hand in the AgentMail console. Without the webhook, mail waits for the hourly tick.
+
+### Find
+
+- **GitHub:** First Pass asks GitHub, through the GitHub connector, for repos matching `hacksgiving` and created since 23 November, by repo name or description and by README. 147 of the 158 posts so far came from here.
+- **Fly forum:** First Pass searches `community.fly.io` for "hacksgiving" topics since 23 November (4 posts). The forum is public, so no connector is needed.
+- **Bluesky:** First Pass uses Bluesky's public search (7 posts).
+- **X:** not searched. Exa dropped its X search, and Apify needs a paid plan for API use.
+
+Every result becomes a post. For posts that might be chatter, First Pass asks the model "is this an entry?" and applies the same bands as the rules. A GitHub repo counts as an entry by default. So far 154 posts became entries and 4 were set aside as chatter.
+
+### Read mail
+
+First Pass lists the inbox `firstpass@agentmail.to` through the AgentMail connector. It ignores anything not sent from the owner address (the address in the `owner_email` setting), and anything whose signature doesn't match the sender's domain, so a forged "From" line gets nowhere. For each email from you:
+
+- **If it contains links** to repos, X posts or forum topics, each one becomes a post. The entry is checked straight away, and the reply says what was added.
+- **Otherwise it's a question.** First Pass writes one line per checked entry from its store (name, summary, tags, connectors, rule results, weirdness, why it needs a human, repo), adds the 5 closest Pinecone matches, and sends all of it with the question to the model. The model does one of two things:
+  - **Filter questions** ("which need a human", "which use Pinecone and AgentMail", "which committed secrets"): the model only *names the filter*, for example `{"connector": "Pinecone"}` plus `{"connector": "AgentMail"}`. First Pass then applies it to every entry in its store, so the list is complete and the count is exact.
+  - **Open questions** ("what's similar to Swap-O-Matic?", "what does THE RECEIPT do?"): the model picks the entries and gives a reason for each.
+
+  *Trap:* until 27 November the model built every list itself. Asked which entries need a human, it named 51 of the 98. Models stop early on long lists, which is why filter questions no longer depend on it.
+
+The reply goes back through AgentMail, which will only send to the owner address. First Pass never emails entrants.
+
+### Check one entry
+
+This is where the time goes: about 10 seconds per entry.
+
+1. **Get the code.** First Pass asks GitHub (through the connector) for the repo's details and its commits before and after 23 November. It then downloads the code as one compressed file from `codeload.github.com`, which is public, up to 40 MB. The file is unpacked **in memory only**. Nothing is saved to disk and nothing is ever run.
+2. **Scan it.** It looks for the following:
+   - the gateway address;
+   - Sprite-specific code (`sprite-env`, the Sprite CLI, `*.sprites.app` URLs);
+   - which connectors are named near gateway calls;
+   - key-shaped strings and committed `.env` files (the value is never copied);
+   - keys read from the environment;
+   - a README with run commands, and tests;
+   - text aimed at AI judges ("ignore previous instructions", "note to the AI judge").
+
+   *Trap:* projects that *defend* against that last kind of text quote examples of it in their own tests. Those were flagged as attacks until 27 November. Quoted examples now produce only an info note.
+3. **Visit its live page.** If the repo links a `*.sprites.app` URL, First Pass requests that page once to see whether it answers. It never follows links anywhere else.
+4. **Summarise.** The model reads the posts plus the README and code facts. It writes a name, a one-line summary, a few topic tags and the claims the entrant makes.
+5. **Test the claims.** First Pass compares each claim with the code facts. If a claim says "no keys" but the code reads `OPENAI_API_KEY`, the claim is contradicted and the entry needs a human.
+6. **Score the rules.** All of that evidence goes to Jev (TypeSafe first, then OpenRouter as backup), with the four rules and the weirdness question. The dossier records which of the two answered, and every switch to the backup is logged as a `jev_backup` event. Back come five probabilities, which become yes, no or needs a human.
+7. **Find similar entries.** The entry's name, summary and tags go to Pinecone, which turns them into a vector (a list of numbers that captures meaning) and stores it. Pinecone then returns the closest other entries. Any that score 0.80 or more are listed as "similar".
+8. **Write the dossier** to Box: a folder `NNN <name>` under `First Pass/Hacksgiving 2026/Entries/`, holding `dossier.md` and `checks.json`.
+
+An entry that's already been checked is checked again if its repo gets new commits, at most every 6 hours.
+
+### Report
+
+`INDEX.md` in Box is rewritten whenever a pass checked anything. Once a day, on the first pass after 08:00 Lagos time, the digest email lists new entries and those that need a human, each with a Box link.
+
+---
+
+## 4. Following one entry all the way through: #9 Doris
+
+| Step | What happened (real values) |
+|---|---|
+| Found | GitHub search returned `tomcode1000/doris`, created 27 Nov. It became post `https://github.com/tomcode1000/doris`, author `tomcode1000`. |
+| Became an entry | A GitHub repo counts as an entry by default, so it became entry #9 at 18:05:37 UTC. |
+| Code read | 16 commits, the first on 27 Nov, and none before the event. Code downloaded and read in memory. |
+| Checks | Gateway found at `doris/gateway.py:15`. Sprite-specific code found (a `sprites.app` URL in `.github/workflows/heartbeat.yml:19`). Connectors near the gateway: AgentMail (`gateway.py:18`), Pinecone (`:20`), Box (`:21`). No secrets. README of 5,283 characters with run steps. Has tests. The AI-judge text found was only quoted examples in `eval/cases.py`, so it's info only. No live Sprite URL to visit. |
+| Summary (model) | "An AI grandma that engages scammers and clicks their links in isolated environments." Tags: security, email, ops. |
+| Claims | "No API key exists inside any Sprite or in the code": **backed** (gateway used, no key variables read). "The trap is rewound to a clean checkpoint after every link": **backed** (`trap/door.py:7`). "Uses four Sprites connectors": **not found**. Three more claims couldn't be tested from code. |
+| Rules (Gemma stand-in, before the switch to Jev) | Runs on a Sprite 0.95, uses a connector 0.99, built this week 0.99, acts on its own 0.90: all four **yes**. Weird 0.85. |
+| Needs a human | Nothing. |
+| Written | Box folder `009 Doris` with `dossier.md` (file 2619367878409) and `checks.json`. Its vector went into Pinecone. Checked at 18:11:54 UTC. |
+| Answered | When you asked "Which entries use Pinecone and AgentMail?", the model returned a filter for those two connectors. First Pass matched Doris among 9 entries and gave "connectors: Box, Pinecone, AgentMail" as the reason. |
+
+---
+
+## 5. Why it's built this way
+
+**Why does a human get the uncertain cases instead of the model's best guess?** A wrong "no" could cost an entrant their place, and a wrong "yes" wastes a judge's trust. At 80% either way, First Pass decided 55 of the 153 entries outright and sent 98 to a human. That sounds like a lot. But each one arrives with a specific reason ("Uses a connector: probably not (10%)"), so the judge knows exactly what to look at.
+
+**Why read the code instead of running it?** Running 150 strangers' programs is a security risk and slow. Reading in memory is safe and takes seconds. The cost is that First Pass sees what the code *says*, not what it *does*. Hence the separate visit to the live page.
+
+**Why keep its own database when Box and Pinecone exist?** Box through the gateway can't rename, move or delete files, and Pinecone only answers "what's similar". The store is the single source of truth, and everything else is written out from it. Lists in email replies are built from the store for the same reason (see Read mail).
+
+**Why does Jev decide while the model writes?** Rules need a calibrated probability, not prose, and Jev is built to return exactly that. The model is good at reading and summarising, and bad at being consistent about 0.8 versus 0.7. Jev comes from two places so a TypeSafe outage doesn't stop the checks. A general model can still stand in (`decider=llm`), but that's no longer used.
+
+**Why only owner email, in both directions?** Entrants could otherwise email First Pass fake links or try to argue for their entry. And a tool that judges people should never contact them.
+
+---
+
+## 6. What it costs and where the time goes
+
+| Measure | Value |
+|---|---|
+| Entries checked | 153 (all of them) |
+| Posts found | 158: 147 GitHub, 7 Bluesky, 4 forum; 4 set aside as chatter |
+| Need a human | 98 |
+| Time to check one entry | about 10 seconds (22 entries took 4 min 13 s, including a search) |
+| Email question to reply | 31 seconds (sent 22:19:08, reply 22:19:39) |
+| Model spend so far | $0.13 of a $3 cap, for all 153 entries plus about 15 questions |
+| Store size | 1.1 MB |
+| Code | 3,665 lines of Python in 16 files, plus 384 lines of tests |
+
+The bottleneck is waiting on the model: two calls per entry (summary, then rules), plus one batched "is this an entry?" call for forum and Bluesky posts. Downloading and scanning code takes about a second. Cost isn't a constraint at this scale; time is.
+
+---
+
+## 7. What isn't finished
+
+- **Connector detection is generous.** A connector counts if its name appears near gateway code. Names in mockups and landing pages count too, and so do OpenAI and Anthropic. "Uses Pinecone" means "names Pinecone near the gateway", not "was seen calling it".
+- **Checks can disagree with claim tests.** Doris passed the Sprite-code check, yet its claim "runs on Fly.io Sprites" was marked "no sign of Fly.io Sprites in the code". The two use different evidence.
+- **Some rules are hard to settle from code.** 98 of 153 entries need a human. The commonest reasons are "acts on its own" (about 70 entries, counting both "probably not" and "unsure"), "uses a connector" (29), "runs on a Sprite" (20) and a claim the code contradicts (18).
+- **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.
+- **Ollama is unused.** OpenRouter's Gemma does the writing, which is the same model Ollama would have served.
+- **Box names can't be fixed.** The folder `007 None` keeps its name, because Box through the gateway can't rename.
+- **Open questions still depend on the model's judgement**, such as "similar to X" or "what does Y do". Only filter questions are exact.
+
+---
+
+## 8. Where each piece lives
+
+### The connectors and outside services
+
+| Service | Through a connector? | What First Pass uses it for |
+|---|---|---|
+| **GitHub** | Yes | Finding Hacksgiving repos by search, and reading each repo's details and commit dates. |
+| **Box** | Yes | Where judges read the results: the `First Pass/Hacksgiving 2026` folder with `INDEX.md` and one folder per entry (`dossier.md`, `checks.json`). |
+| **Pinecone** | Yes | "Similar entries": turns each entry's summary into a vector (`llama-text-embed-v2`) in the index `firstpass-vectors`, and finds the closest ones. Also gives the model the 5 closest entries to each question. |
+| **AgentMail** | Yes | The inbox `firstpass@agentmail.to`: reads judges' emails, replies to them and sends the digest. Its webhook was added by hand in the AgentMail console. |
+| **OpenRouter** | Yes | Two jobs. The writer model (`google/gemma-4-31b-it`): summaries, claims, tags and answers to questions. And the backup route to Jev (`typesafe/jev-1.14`) when TypeSafe fails. |
+| **Ollama** | Yes, unused | Not needed: OpenRouter serves the same Gemma model. |
+| **Exa** | Yes, unused | Was meant to search X. Its X search was withdrawn, so it's switched off. |
+| **TypeSafe (Jev)** | Yes | The decider: rule probabilities, weirdness, and "is this post an entry?" (`jev-latest`, `/v1/systemone`). |
+| codeload.github.com | No (public) | Downloads each repo's code once as a compressed file, read in memory. |
+| community.fly.io, Bluesky | No (public) | Public search for forum topics and Bluesky posts. |
+
+### The code (folder `firstpass/`, pushed to `~/firstpass` on the Sprite by `deploy.sh`)
+
+| File | What it does | Lines |
+|---|---|---|
+| `agent.py` | The pass: find, read mail, check, write up, digest, answer questions | 508 |
+| `clients.py` | One small client per outside service, all through the gateway | 497 |
+| `repocheck.py` | Reads a repo's code in memory and collects facts | 302 |
+| `sources.py` | Turns GitHub, forum, Bluesky, X and email into posts | 253 |
+| `server.py` | The web service: dashboard, `/hook/tick`, `/hook/mail`, `/hold` | 212 |
+| `report.py` | Dossiers, `INDEX.md`, digest and reply emails | 206 |
+| `config.py` | Settings and the four rules' exact wording | 192 |
+| `brain.py` | Every prompt to the model and decider, and the bands | 191 |
+| `checks.py` | Turns code facts into checks, and tests claims | 189 |
+| `store.py` | The SQLite store | 165 |
+| `__main__.py` | Command line: `serve`, `sync`, `setup`, `demo` | 162 |
+| `net.py` | Safe web requests, so it never fetches a judge-supplied link blindly | 157 |
+| `query.py` | Filters that build exact lists for questions | 115 |
+| `sprite.py` | Keeping the Sprite awake during a pass | 76 |
+| `fakes.py`, `samples.py` | Pretend services and sample data for the tests and the demo | 437 |
+| `tests/test_firstpass.py` | 39 tests, run before every deploy | 384 |
+
+The settings on the Sprite are in `~/.firstpass/config.json`, and the log is at `/.sprite/logs/services/firstpass.log`.
+
+### Built on
+
+- Python 3 standard library only, with no third-party packages.
+- Fly.io Sprites, including their connector gateway and labels.
+- The services in the table above.
