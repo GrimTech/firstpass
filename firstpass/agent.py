@@ -52,7 +52,10 @@ def _hours_since(iso: str | None) -> float:
         return 1e9
     return (datetime.now(timezone.utc) - then).total_seconds() / 3600
 
-SOCIAL = ("x", "bluesky", "forum")  # posts Jev sorts into entries and chatter
+SOCIAL = ("x", "bluesky", "forum")
+# A wide-search repo between this and the entry threshold goes to a judge ("is this an entry?")
+# instead of being set aside. Below it, it's set aside (a judge can still forward it).
+WIDE_FLOOR = 0.2  # posts Jev sorts into entries and chatter
 
 
 class FirstPass:
@@ -250,7 +253,17 @@ class FirstPass:
                 info = [{"full_name": p.get("full_name"), "description": p.get("text"), "created_at": p.get("created_at"),
                          "readme": self.github.readme(p["full_name"]) if hasattr(self.github, "readme") else ""}
                         for p in batch]
-                for p, pr in zip(batch, brain.which_repos_are_entries(self.jev, info, self.cfg.event_name)):
+                ask = []
+                for p, inf in zip(batch, info):
+                    parent = self._parent_entry(p, (inf["description"] or "") + " " + inf["readme"])
+                    if parent:  # made by an entry we know: evidence for that entry, not a new one
+                        p["parent_id"] = parent["id"]
+                        probs[p["url"]] = 1.0
+                    elif p.get("size_kb") == 0:  # a README and nothing else: nothing to check
+                        probs[p["url"]] = 0.0
+                    else:
+                        ask.append((p, inf))
+                for (p, _), pr in zip(ask, brain.which_repos_are_entries(self.jev, [x for _, x in ask], self.cfg.event_name)):
                     probs[p["url"]] = pr
             except Exception as e:
                 self.log(f"sorting repos failed, will retry next pass: {str(e)[:200]}")
@@ -262,7 +275,10 @@ class FirstPass:
         for p in fresh:
             pr = probs.get(p["url"], 0.75)  # a repo that names the event is very likely an entry
             rep["posts"] += 1
-            if pr < self.cfg.entry_threshold:
+            if p.get("parent_id"):
+                self.store.add_post(p, pr, "entry", p["parent_id"])
+                continue
+            if pr < (WIDE_FLOOR if p.get("needs_sorting") else self.cfg.entry_threshold):
                 self.store.add_post(p, pr, "chatter", None)
                 rep["chatter"] += 1
                 continue
@@ -383,8 +399,36 @@ class FirstPass:
                                      "rules": {k: round(v, 2) for k, v in rules.items()}})
         return self.store.entry(entry_id)
 
+    def _parent_entry(self, post: dict, text: str) -> dict | None:
+        """A known entry whose repo this repo links to, when this one is the smaller of the two: an app
+        or output another entry generated. Links often go both ways (a project and the repo it writes
+        receipts to), so size decides which is the project."""
+        own = (post.get("full_name") or "").lower()
+        own_kb = post.get("size_kb")
+        for r in sources.repos_in(text):
+            if r == own:
+                continue
+            e = self.store.entry_by_key(f"gh:{r}")
+            if not e:
+                continue
+            parent_kb = ((e.get("facts") or {}).get("size_kb"))
+            if parent_kb is None and hasattr(self.github, "repo"):
+                try:
+                    parent_kb = self.github.repo(r).get("size")
+                except Exception:
+                    parent_kb = None
+            if own_kb is not None and parent_kb is not None and own_kb < parent_kb:
+                return e
+        return None
+
     def _needs_human(self, e, facts, found, rules, claims, parts=None) -> list[str]:
         out = []
+        posts = self.store.posts_for(e["id"]) if e.get("id") else []
+        sure_posts = [p for p in posts if p.get("p_entry") is None or p["p_entry"] >= self.cfg.entry_threshold]
+        if posts and not sure_posts:
+            p = max(x["p_entry"] for x in posts)
+            out.append(f"Is this a {self.cfg.event_name} entry? ({round(p * 100)}%): found by a wider search, "
+                       "it never names the event")
         if not e.get("repo"):
             out.append("no code link found yet, so the rules can't be checked")
         else:

@@ -147,6 +147,7 @@ def from_github_repo(repo: dict) -> dict:
         "author": repo.get("owner", {}).get("login", "").lower(),
         "author_name": repo.get("owner", {}).get("login", ""),
         "text": repo.get("description") or "", "created_at": _iso(repo.get("created_at")),
+        "size_kb": repo.get("size"),
         "links": [f"https://github.com/{full}"] + ([repo["homepage"]] if repo.get("homepage") else []),
     }
 

@@ -340,6 +340,40 @@ class Mail(unittest.TestCase):
         statuses = {p["url"]: p["status"] for p in (a.store.post(f"https://github.com/{n}") for n in asked) if p}
         self.assertTrue(all(v == ("chatter" if "lantern" in u else "entry") for u, v in statuses.items()), statuses)
 
+    def test_borderline_wide_repos(self):
+        from firstpass import sources as src
+        a = make_agent(github_query="", github_wide_query="x", forum_query="", bluesky_query="", x_source="")
+        parent = a.store.entry(a.attach(src.from_github_repo({"full_name": "ada/family", "html_url": "https://github.com/ada/family"})))
+        a.store.update_entry(parent["id"], facts={"size_kb": 20000})
+        repos = {
+            "ada/family-app": {"description": "An app raised with github.com/ada/family", "size": 40},  # made by an entry
+            "bob/readme-only": {"description": "A docket", "size": 0},                              # nothing to check
+            "cy/recon": {"description": "", "size": 400},                                           # borderline: 0.47
+            "dee/pokemon": {"description": "A battle helper", "size": 30},                          # 0.05
+            "ada/big-thing": {"description": "Links github.com/ada/family too", "size": 90000},     # bigger: its own
+        }
+        a.github.search_repos = lambda q, pages=4: [{"full_name": k, "html_url": f"https://github.com/{k}",
+                                                     "owner": {"login": k.split("/")[0]}, **v} for k, v in repos.items()]
+        a.github.readme = lambda full: ""
+        real = brain_mod.which_repos_are_entries
+        asked = []
+        def spy(jev, rs, event):
+            asked.extend(r["full_name"] for r in rs)
+            return [0.47 if "recon" in r["full_name"] else 0.05 for r in rs]
+        brain_mod.which_repos_are_entries = spy
+        try:
+            a.find({"posts": 0, "chatter": 0, "entries_new": 0, "errors": []})
+        finally:
+            brain_mod.which_repos_are_entries = real
+        self.assertEqual(sorted(asked), ["ada/big-thing", "cy/recon", "dee/pokemon"])  # obvious ones skip Jev
+        post = lambda k: a.store.post(f"https://github.com/{k}")  # noqa: E731
+        self.assertEqual(post("ada/family-app")["entry_id"], parent["id"])
+        self.assertEqual(post("bob/readme-only")["status"], "chatter")
+        self.assertEqual(post("dee/pokemon")["status"], "chatter")
+        recon = a.store.entry(post("cy/recon")["entry_id"])
+        needs = a._needs_human(recon, None, [], {}, [], {})
+        self.assertTrue(any(n.startswith("Is this a ") and "(47%)" in n for n in needs), needs)
+
     def test_event_config_drives_rules_and_search(self):
         from firstpass import config
         rules = {"is_actor": {"label": "Is an Actor", "question": "Is this an Apify Actor?"},
