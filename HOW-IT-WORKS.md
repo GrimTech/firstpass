@@ -161,7 +161,7 @@ An entry that's already been checked is checked again if its repo gets new commi
 
 ## 5. Why it's built this way
 
-**Why does a human get the uncertain cases instead of the model's best guess?** A wrong "no" could cost an entrant their place, and a wrong "yes" wastes a judge's trust. At 80% either way, First Pass decided 55 of the 153 entries outright and sent 98 to a human. That sounds like a lot. But each one arrives with a specific reason ("Uses a connector: probably not (10%)"), so the judge knows exactly what to look at.
+**Why does a human get the uncertain cases instead of the model's best guess?** A wrong "no" could cost an entrant their place, and a wrong "yes" wastes a judge's trust. The Gemma stand-in looked decisive (only 81 unsure rule calls on 283 entries) because it wrote confident-sounding numbers; Jev, built to be calibrated, left 199 unsure with broad questions and 150 with small ones. Each "needs a human" arrives with the specific part that was unclear ("Acts on its own? (61%: schedule 60%, webhook 82%, loop 70%, does real work 61%)"), so the judge knows exactly what to look at.
 
 **Why read the code instead of running it?** Running 150 strangers' programs is a security risk and slow. Reading in memory is safe and takes seconds. The cost is that First Pass sees what the code *says*, not what it *does*. Hence the separate visit to the live page.
 
@@ -177,12 +177,12 @@ An entry that's already been checked is checked again if its repo gets new commi
 
 | Measure | Value |
 |---|---|
-| Entries checked | 153 (all of them) |
-| Posts found | 158: 147 GitHub, 7 Bluesky, 4 forum; 4 set aside as chatter |
-| Need a human | 98 |
+| Entries checked | 292, all of them, on 30 November 2026 |
+| Posts found | 306: 284 GitHub, 13 Bluesky, 9 forum; 8 set aside as chatter |
+| Need a human | 197 entries (161 of 1,168 rule calls unsure; the rest are firm yes or no) |
 | Time to check one entry | about 10 seconds (22 entries took 4 min 13 s, including a search) |
 | Email question to reply | 31 seconds (sent 22:19:08, reply 22:19:39) |
-| Model spend so far | $0.13 of a $3 cap, for all 153 entries plus about 15 questions |
+| Model spend so far | $0.55 of a $3 OpenRouter cap, for three full scoring runs and about 25 questions. Jev itself costs about $0.00001 per call |
 | Store size | 1.1 MB |
 | Code | 3,665 lines of Python in 16 files, plus 384 lines of tests |
 
@@ -194,7 +194,7 @@ The bottleneck is waiting on the model: two calls per entry (summary, then rules
 
 - **Connector detection is still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
 - **Claim sorting depends on the writer model.** A claim like "runs on Fly.io Sprites; uses four connectors" used to be filed as a connector called "Fly.io Sprites" and marked not found. Such claims are now tested against the Sprite checks and the connector count, so Doris's gets "partly: 3 connectors seen". Other odd phrasings may still slip through.
-- **Some rules are hard to settle from code.** 98 of 153 entries need a human. The commonest reasons are "acts on its own" (about 70 entries, counting both "probably not" and "unsure"), "uses a connector" (29), "runs on a Sprite" (20) and a claim the code contradicts (18).
+- **Some rules are hard to settle from code.** 197 of 292 entries need a human. The commonest reasons are "acts on its own" (121 entries, counting both "probably not" and "unsure"), "uses a connector" (92) and a claim the code contradicts (50). Splitting Jev's questions cut the unsure rule calls by a quarter (199 to 150 on the same 283 entries), and "acts on its own" by a third (91 to 62), but it's still the hardest rule: many agents are triggered by something outside their repo.
 - **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.
 - **Ollama is unused.** OpenRouter's Gemma does the writing, which is the same model Ollama would have served.
 - **Box names can't be fixed.** The folder `007 None` keeps its name, because Box through the gateway can't rename.
