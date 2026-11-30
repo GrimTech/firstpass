@@ -100,8 +100,8 @@ class Worker:
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>First Pass</title>
 <style>
-:root{{--bg:#f7f6f2;--fg:#1c1b19;--mut:#6d675e;--line:#e3ded4;--card:#fff;--ok:#2f6f3e;--no:#a23b2a;--q:#9a6a00}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#141412;--fg:#ebe7df;--mut:#9b958b;--line:#2b2925;--card:#1b1a17;--ok:#7cc48b;--no:#f08a76;--q:#e6b54a}}}}
+:root{{--link:#1f5fbf;--bg:#f7f6f2;--fg:#1c1b19;--mut:#6d675e;--line:#e3ded4;--card:#fff;--ok:#2f6f3e;--no:#a23b2a;--q:#9a6a00}}
+@media (prefers-color-scheme:dark){{:root{{--link:#8ab4ff;--bg:#141412;--fg:#ebe7df;--mut:#9b958b;--line:#2b2925;--card:#1b1a17;--ok:#7cc48b;--no:#f08a76;--q:#e6b54a}}}}
 body{{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}}
 main{{max-width:1040px;margin:0 auto;padding:24px 16px}}
 h1{{font-size:22px;margin:0 0 2px}} .sub,.mut{{color:var(--mut)}}
@@ -112,6 +112,7 @@ table{{width:100%;border-collapse:collapse;background:var(--card);border:1px sol
 th,td{{padding:8px 10px;border-top:1px solid var(--line);text-align:left;vertical-align:top}} th{{font-size:12px;color:var(--mut);font-weight:600;border-top:0}}
 .c{{text-align:center;font-weight:700}} .pass{{color:var(--ok)}} .fail{{color:var(--no)}} .unsure{{color:var(--q)}}
 .need{{color:var(--no);font-size:13px}} code{{font-size:12px}}
+a{{color:var(--link);text-decoration:none;font-weight:600}} a:hover{{text-decoration:underline}}
 </style></head><body><main>
 <h1>First Pass</h1><div class="sub">{event} &middot; last pass {last} &middot; {models}</div>
 <h2>So far</h2><div class="tiles">{tiles}</div>

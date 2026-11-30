@@ -161,7 +161,8 @@ def plain_reason(rule: str, label: str, p: float, call: str, parts: dict[str, fl
     webhook or polling loop found in the code." The numbers behind it stay in the dossier."""
     head = f"{label}: {'unclear' if call == 'unsure' else 'probably not'} ({round(p * 100)}% likely)"
     why = _why(rule, p, parts or {})
-    return f"{head}. {why}" if why else head
+    # No closing period: reasons are joined with "; " wherever they are shown.
+    return f"{head}. {why.rstrip('.')}" if why else head
 
 
 def _why(rule: str, p: float, parts: dict[str, float]) -> str:
