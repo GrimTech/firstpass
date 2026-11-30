@@ -88,11 +88,9 @@ def _evidence(facts: dict | None, checks: list[dict], claims: list[dict], posts:
         "triggers_in_code": {k: [f"{h['at']}: {h['text']}" for h in v]
                              for k, v in (code.get("triggers") or {}).items() if v} or "none found",
         "schedule_hints_in_code": [f"{h['at']}: {h['text']}" for h in code.get("schedule", [])[:5]],
-        "connector_evidence": {
-            "strength_by_code": code.get("connector_evidence", "none"),
-            "requests_in_gateway_files": [f"{h['at']}: {h['text']}" for h in code.get("gateway_calls", [])[:6]],
-            "services_in_gateway_paths": code.get("gateway_paths") or {},
-        },
+        # Code's connector findings are NOT shown to Jev: in an A/B test on 40 random entries
+        # (2026-11-30), showing them raised unsure calls from 20 to 26. Strong evidence is
+        # decided by code instead (see combine).
         "gateway_lines": [f"{h['at']} ({h.get('kind', 'code')}): {h['text']}" for h in code.get("gateway", [])[:6]],
         "sprite_signals": code.get("sprite", {}),
         "posts": [_clip(p.get("text") or "", 600) for p in posts[:3]],

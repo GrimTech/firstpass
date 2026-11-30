@@ -239,6 +239,8 @@ def connector_strength(f: dict) -> str:
     """
     in_code = any(h.get("kind") == "code" for h in f.get("gateway") or [])
     named = bool(f.get("gateway_providers") or f.get("gateway_paths"))
+    if f.get("gateway_discovery") and f.get("connectors_code"):  # URLs looked up at runtime from /v1/gateway/list
+        in_code, named = True, True
     if in_code and named and f.get("gateway_calls"):
         return "strong"
     if in_code and (named or f.get("connectors_near_gateway")):
