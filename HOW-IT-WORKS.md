@@ -84,6 +84,10 @@ A Sprite runs only while it's serving a web request, so First Pass needs a reaso
 ### Find
 
 - **GitHub:** First Pass asks GitHub, through the GitHub connector, for repos matching `hacksgiving` and created since 23 November, by repo name or description and by README. 147 of the 158 posts so far came from here.
+- **GitHub, wider:** some entrants never write the word "Hacksgiving". SnoreCenter, a real entry from 24 November, was invisible until a judge forwarded it. So First Pass also searches for repos created this week that mention Fly.io Sprites, `sprites.dev` or `sprites.app`. Those can be unrelated Sprite projects, so code settles the obvious cases and Jev the rest:
+  - a repo that links to a known entry *and is smaller than it* is that entry's output (Family Three's generated apps, the receipts repo of lookup-forget-receipt), and is filed under that entry as evidence. *Trap:* links often go both ways, so without the size check a project was filed under its own 4 KB receipts repo;
+  - a README-only repo has nothing to check and is set aside;
+  - for the rest, Jev reads the description, creation date and the start of the README. At 50% or more it's an entry; between 20% and 50% it becomes an entry with "Is this a Hacksgiving 2026 entry? (47%)" for a judge; below 20% it's set aside. The first run found 52 new repos and added 35 entries.
 - **Fly forum:** First Pass searches `community.fly.io` for "hacksgiving" topics since 23 November (4 posts). The forum is public, so no connector is needed.
 - **Bluesky:** First Pass uses Bluesky's public search (7 posts).
 - **X:** not searched. Exa dropped its X search, and Apify needs a paid plan for API use.
@@ -178,9 +182,9 @@ An entry that's already been checked is checked again if its repo gets new commi
 
 | Measure | Value |
 |---|---|
-| Entries checked | 296, all of them, on 30 November 2026 |
-| Posts found | 306: 284 GitHub, 13 Bluesky, 9 forum; 8 set aside as chatter |
-| Need a human | 170 entries (165 of 1,184 rule calls unsure; the rest are firm yes or no) |
+| Entries checked | 335, all of them, on 30 November 2026 |
+| Posts found | 366: 343 GitHub (54 of them from the wider search), 13 Bluesky, 9 forum, 1 forwarded by email; 19 set aside |
+| Need a human | 188 entries (167 of 1,340 rule calls unsure; the rest are firm yes or no) |
 | Time to check one entry | about 10 seconds, almost all waiting on GitHub, the models, Box and Pinecone. Six are checked at once (`check_workers`), so a full re-score of 252 entries took 7 minutes instead of about 45 |
 | Email question to reply | 31 seconds (sent 22:19:08, reply 22:19:39) |
 | Model spend so far | $0.55 of a $3 OpenRouter cap, for three full scoring runs and about 25 questions. Jev itself costs about $0.00001 per call |
@@ -196,7 +200,7 @@ The bottleneck is waiting on the network, which is why entries are checked six a
 - **Connector detection reads code, it doesn't watch it run.** When the code shows a request through the gateway to a named service, code decides "calls the gateway" (95%) instead of asking Jev. *Trap:* the obvious extra step, showing Jev the request lines and code's own grade, made things worse. Jev read a "weak" grade as a no, and even the plain facts raised its doubt: in an A/B test on 40 random entries, unsure calls went from 20 to 26 with them shown, and stayed at 20 without. "Uses a connector" unsure fell from 5 to 3 on that sample with code deciding the strong cases. A connector reached only through a helper in another file, or a URL built at runtime, can still be missed.
 - **Connector names are still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
 - **Claim sorting depends on the writer model.** A claim like "runs on Fly.io Sprites; uses four connectors" used to be filed as a connector called "Fly.io Sprites" and marked not found. Such claims are now tested against the Sprite checks and the connector count, so Doris's gets "partly: 3 connectors seen". Other odd phrasings may still slip through.
-- **Some rules are hard to settle from code.** 170 of 296 entries need a human. The commonest reasons are "acts on its own" (124 entries, counting both "probably not" and "unsure"), "runs on a Sprite" (82) and "uses a connector" (80). On the same 283 entries, splitting Jev's questions and letting code settle strong connector evidence cut the unsure rule calls from 199 to 147, and "uses a connector" unsure from 33 to 26. "Acts on its own" is still the hardest: many agents are triggered by something outside their repo.
+- **Some rules are hard to settle from code.** 188 of 335 entries need a human. The commonest reasons are "acts on its own" (124 entries, counting both "probably not" and "unsure"), "runs on a Sprite" (82) and "uses a connector" (80). On the same 283 entries, splitting Jev's questions and letting code settle strong connector evidence cut the unsure rule calls from 199 to 147, and "uses a connector" unsure from 33 to 26. "Acts on its own" is still the hardest: many agents are triggered by something outside their repo.
 - **Accusations are held to a higher bar.** Two checks accuse an entrant, so both were audited on the live data. "Text aimed at an AI reviewer" flagged 7 entries, and all 7 were projects *defending* against injection (attack examples in tests, fixtures, an attack corpus, a README explaining the defence); such places are now info, and 0 entries are flagged. "Claim contradicted" was on 58 entries, mostly because an app read its own secrets (`PING_TOKEN`, `DOWNLOAD_SECRET`) while claiming to hold no *provider* keys; now only committed keys, or a provider's key with no gateway, contradict that claim (4 entries), and a provider key alongside the gateway is "partly".
 - **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.
 - **Ollama is unused.** OpenRouter's Gemma does the writing, which is the same model Ollama would have served.

@@ -55,6 +55,7 @@ FIRSTPASS_DATA_DIR=~/.firstpass-myevent python -m firstpass setup   # own Box fo
 |---|---|
 | Wake up every hour, and within seconds of a judge's email | a Fly timer Machine → `POST /hook/tick`; **AgentMail** webhook → `POST /hook/mail` |
 | Find repos that mention the event | **GitHub** search |
+| Find repos built on Sprites this week that never name the event; decide which are entries | **GitHub** search, then **Jev** reads each repo's description, dates and README start. A repo that's another entry's output is filed under that entry; 20–50% goes to a judge as "is this an entry?" |
 | Find entry write-ups on the Fly.io forum and Bluesky | their public search (only those hosts are fetched) |
 | Sort posts into entries and chatter | **Jev** (TypeSafe), one call per batch of posts |
 | Read each repo's code, in memory, never run | **GitHub** + codeload |
