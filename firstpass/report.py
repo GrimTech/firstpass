@@ -66,10 +66,13 @@ def dossier(e: dict, posts: list[dict], sure: float, decider: str) -> str:
     needs = e.get("needs_human") or []
     lines += ["**Needs you:** " + ("; ".join(needs) if needs else "nothing. Every rule call was clear."), ""]
     if e.get("rules"):
-        lines += ["| Rule | First Pass's call | Probability |", "|---|---|---|"]
+        from .brain import explain
+        parts = (e.get("facts") or {}).get("rule_parts") or {}
+        lines += ["| Rule | First Pass's call | Probability | Jev's answers behind it |", "|---|---|---|---|"]
         for k in RULES:
             if k in e["rules"]:
-                lines.append(f"| {RULE_LABELS[k]} | {MARK[calls[k]]} {WORD[calls[k]]} | {_pct(e['rules'][k])} |")
+                lines.append(f"| {RULE_LABELS[k]} | {MARK[calls[k]]} {WORD[calls[k]]} | {_pct(e['rules'][k])} "
+                             f"| {explain(k, parts) if parts else ''} |")
         lines.append("")
         if e.get("weird") is not None:
             lines += [f"Weird Uncle flag: {_pct(e['weird'])} (how strange most people would find it; not a ranking).", ""]

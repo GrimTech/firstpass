@@ -109,7 +109,8 @@ This is where the time goes: about 10 seconds per entry.
 2. **Scan it.** It looks for the following:
    - the gateway address;
    - Sprite-specific code (`sprite-env`, the Sprite CLI, `*.sprites.app` URLs);
-   - which connectors are named near gateway calls;
+   - which connectors are named within 8 lines of a gateway call (files under `docs/`, `mockups/`, `landing/` and marketing-site folders don't count);
+   - what wakes it, by kind: schedules (cron in code or in GitHub Actions, `setInterval`, scheduler libraries), webhook routes (`/hook`, `/webhook`, `/inbound`...), forever-loops that sleep between rounds, and `sprite-env services`;
    - key-shaped strings and committed `.env` files (the value is never copied);
    - keys read from the environment;
    - a README with run commands, and tests;
@@ -119,7 +120,15 @@ This is where the time goes: about 10 seconds per entry.
 3. **Visit its live page.** If the repo links a `*.sprites.app` URL, First Pass requests that page once to see whether it answers. It never follows links anywhere else.
 4. **Summarise.** The model reads the posts plus the README and code facts. It writes a name, a one-line summary, a few topic tags and the claims the entrant makes.
 5. **Test the claims.** First Pass compares each claim with the code facts. If a claim says "no keys" but the code reads `OPENAI_API_KEY`, the claim is contradicted and the entry needs a human.
-6. **Score the rules.** All of that evidence goes to Jev (TypeSafe first, then OpenRouter as backup), with the four rules and the weirdness question. The dossier records which of the two answered, and every switch to the backup is logged as a `jev_backup` event. Back come five probabilities, which become yes, no or needs a human.
+6. **Score the rules.** All of that evidence goes to Jev (TypeSafe first, then OpenRouter as backup) in one call with ten small factual questions, not the four broad rules. Examples: "does it run on a timer?", "does it start work on a webhook?", "does it loop and poll?", "does the code call the gateway?", "is there evidence it runs only somewhere else?". Code then combines the answers into the rules, following TypeSafe's advice "Jev makes judgments, code makes decisions":
+   - *Runs on a Sprite* = the lower of "runs on a Sprite" and "not only elsewhere".
+   - *Uses a connector* = "calls the gateway", pulled down only if Jev leans no on "is that call core to the agent?".
+   - *Acts on its own* = the highest of schedule, webhook and loop, pulled down only if Jev leans no on "does it do real work when triggered?".
+   - *Built this week* is asked directly.
+
+   The dossier shows every answer behind each rule, and records which of the two Jev sources answered. Every switch to the backup is logged as a `jev_backup` event.
+
+   *Trap:* the first version used a strict AND, the lowest of all parts. On 25 real entries it left *more* rules unsure (19, against 16 with the broad questions), because Jev hedges on vague judgement questions like "is it core?". Treating those as vetoes that only count when Jev leans no brought it down to 11.
 7. **Find similar entries.** The entry's name, summary and tags go to Pinecone, which turns them into a vector (a list of numbers that captures meaning) and stores it. Pinecone then returns the closest other entries. Any that score 0.80 or more are listed as "similar".
 8. **Write the dossier** to Box: a folder `NNN <name>` under `First Pass/Hacksgiving 2026/Entries/`, holding `dossier.md` and `checks.json`.
 
@@ -181,8 +190,8 @@ The bottleneck is waiting on the model: two calls per entry (summary, then rules
 
 ## 7. What isn't finished
 
-- **Connector detection is generous.** A connector counts if its name appears near gateway code. Names in mockups and landing pages count too, and so do OpenAI and Anthropic. "Uses Pinecone" means "names Pinecone near the gateway", not "was seen calling it".
-- **Checks can disagree with claim tests.** Doris passed the Sprite-code check, yet its claim "runs on Fly.io Sprites" was marked "no sign of Fly.io Sprites in the code". The two use different evidence.
+- **Connector detection is still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
+- **Claim sorting depends on the writer model.** A claim like "runs on Fly.io Sprites; uses four connectors" used to be filed as a connector called "Fly.io Sprites" and marked not found. Such claims are now tested against the Sprite checks and the connector count, so Doris's gets "partly: 3 connectors seen". Other odd phrasings may still slip through.
 - **Some rules are hard to settle from code.** 98 of 153 entries need a human. The commonest reasons are "acts on its own" (about 70 entries, counting both "probably not" and "unsure"), "uses a connector" (29), "runs on a Sprite" (20) and a claim the code contradicts (18).
 - **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.
 - **Ollama is unused.** OpenRouter's Gemma does the writing, which is the same model Ollama would have served.

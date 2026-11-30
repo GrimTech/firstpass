@@ -321,6 +321,39 @@ class Mail(unittest.TestCase):
         self.assertEqual(res["total"], len(want))
         self.assertGreater(len(want), 1)
 
+    def test_triggers_by_kind(self):
+        f = scan_tarball(fakes.make_tarball("r-abc", {
+            ".github/workflows/tick.yml": 'on:\n  schedule:\n    - cron: "0 * * * *"\n',
+            "server.py": '@app.post("/hook/mail")\ndef mail(): pass\n',
+            "worker.py": "import time\nwhile True:\n    run()\n    time.sleep(60)\n",
+            "deploy.sh": "sprite-env services create agent --cmd python3\n",
+            "README.md": "It runs every hour on a cron schedule and uses webhooks.\n",
+            "chat.py": "# we schedule a meeting\n",
+        }))["triggers"]
+        self.assertEqual({k: [h["at"] for h in v] for k, v in f.items()}, {
+            "schedule": [".github/workflows/tick.yml:3"], "webhook": ["server.py:1"],
+            "loop": ["worker.py:2"], "service": ["deploy.sh:1"]})
+
+    def test_connectors_must_sit_next_to_the_gateway(self):
+        far = "\n".join(["x = 1"] * 30)
+        f = scan_tarball(fakes.make_tarball("r-abc", {
+            "agent.py": f'GW = "https://api.sprites.dev/v1/gateway"\nBOX = GW + "/box/c1"\n{far}\n# compare with pinecone later\n',
+            "apps/site/landing/bento.tsx": 'const g = "https://api.sprites.dev/v1/gateway"; // Box, Pinecone, AgentMail\n',
+        }))
+        self.assertEqual(list(f["connectors_near_gateway"]), ["Box"])
+
+    def test_rules_combine_small_answers(self):
+        parts = {"on_sprite": 0.9, "elsewhere": 0.1, "gateway_call": 0.95, "gateway_core": 0.7, "built_this_week": 0.97,
+                 "schedule": 0.1, "webhook": 0.9, "loop": 0.2, "real_work": 0.85, "weird": 0.3}
+        from firstpass.brain import combine
+        r = combine(parts)
+        self.assertEqual({k: round(v, 2) for k, v in r.items()}, {
+            "runs_on_sprite": 0.9, "uses_connector": 0.95, "built_this_week": 0.97, "acts_on_its_own": 0.9, "weird": 0.3})
+        # A veto only bites when Jev leans "no".
+        self.assertEqual(combine({**parts, "real_work": 0.3})["acts_on_its_own"], 0.3)
+        from firstpass.brain import explain
+        self.assertEqual(explain("uses_connector", parts), "calls the gateway 95%, gateway is core 70%")
+
     def test_jev_falls_back_to_openrouter(self):
         from firstpass.clients import FallbackDecider
         Q = {"a": {"type": "noul", "instructions": "?"}}

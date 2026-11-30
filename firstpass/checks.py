@@ -155,8 +155,24 @@ def verify_claims(claims: list[dict], facts: dict | None) -> list[dict]:
             out.append({"claim": claim, "kind": kind, "verdict": "not checked", "evidence": "code not read"})
             continue
         verdict, ev = "not checked", ""
-        if kind == "connector":
-            want = detail.lower().replace(" ", "")
+        want = detail.lower().replace(" ", "")
+        if kind == "connector" and (not want or re.search(r"sprites?|fly(\.io)?$|connectors?$|^\d+$|four|three|two|five|six", want)):
+            # Not one named service: "runs on Fly.io Sprites", "uses four connectors"...
+            via = connectors_via_gateway(code)
+            n = re.search(r"\b(\d+|two|three|four|five|six|seven|eight)\b", claim.lower())
+            if n:
+                need = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}.get(n.group(1)) or int(n.group(1))
+                names = ", ".join(list(via)[:8]) or "none"
+                verdict = "backed" if len(via) >= need else ("partly" if via else "not found")
+                ev = f"{len(via)} connector(s) seen with the gateway: {names}"
+            elif re.search(r"sprite|fly", (want + " " + claim).lower()):
+                sig = code["sprite"]
+                verdict, ev = ("backed", "Sprite-specific code: " + ", ".join(f"{k} ({v[0]})" for k, v in list(sig.items())[:2])) \
+                    if sig else ("not found", "no Sprite-specific code")
+            else:
+                verdict, ev = ("backed", f"gateway calls with {', '.join(list(via)[:5])}") if via else (
+                    "not found", "no connector named with a gateway call")
+        elif kind == "connector":
             via = {k.lower().replace(" ", ""): v for k, v in connectors_via_gateway(code).items()}
             seen = {k.lower().replace(" ", ""): v for k, v in code["connectors"].items()}
             hit = next((k for k in via if want and (want in k or k in want)), None)

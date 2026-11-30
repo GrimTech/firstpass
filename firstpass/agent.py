@@ -318,13 +318,15 @@ class FirstPass:
         claims = checks.verify_claims(summary["claims"], facts)
         rules = brain.judge_rules(self.jev, facts, found, claims, posts, summary)
         weird = rules.pop("weird", None)
-        needs = self._needs_human(e, facts, found, rules, claims)
+        parts = rules.pop("parts", {})
+        needs = self._needs_human(e, facts, found, rules, claims, parts)
         name = summary["name"] or (facts or {}).get("repo", "").split("/")[-1] or e.get("author")
         kept = {}
         if facts:  # keep the facts, minus the bulky README and file list
             kept = {k: v for k, v in facts.items() if k != "code"}
             if facts.get("code"):
                 kept["code"] = {k: v for k, v in facts["code"].items() if k not in ("file_list", "readme")}
+        kept["rule_parts"] = parts  # Jev's answers to the small questions behind each rule
         self.store.update_entry(
             entry_id, name=name, one_liner=summary["one_liner"], summary=summary["summary"], tags=summary["tags"],
             rules=rules, weird=weird, checks=found, claims=claims, needs_human=needs, facts=kept,
@@ -336,17 +338,18 @@ class FirstPass:
                                      "rules": {k: round(v, 2) for k, v in rules.items()}})
         return self.store.entry(entry_id)
 
-    def _needs_human(self, e, facts, found, rules, claims) -> list[str]:
+    def _needs_human(self, e, facts, found, rules, claims, parts=None) -> list[str]:
         out = []
         if not e.get("repo"):
             out.append("no code link found yet, so the rules can't be checked")
         else:
             for k, p in rules.items():
                 call = brain.band(p, self.cfg.sure)
+                why = f": {brain.explain(k, parts)}" if parts and brain.explain(k, parts) else ""
                 if call == "unsure":
-                    out.append(f"{RULE_LABELS[k]}? ({round(p * 100)}%)")
+                    out.append(f"{RULE_LABELS[k]}? ({round(p * 100)}%{why})")
                 elif call == "fail":
-                    out.append(f"{RULE_LABELS[k]}: probably not ({round(p * 100)}%)")
+                    out.append(f"{RULE_LABELS[k]}: probably not ({round(p * 100)}%{why})")
         failed = {c["id"] for c in found if c["result"] == "fail"}
         if "secrets" in failed:
             out.append("possible secret committed to the repo")

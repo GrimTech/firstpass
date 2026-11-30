@@ -1,36 +1,55 @@
 # First Pass
 
-A first-pass agent for hackathon judges, living on a Fly.io Sprite. Built for Hacksgiving 2026.
+**A first-pass agent for hackathon judges, living on a Fly.io Sprite.** Built for Hacksgiving 2026, and
+pointed at Hacksgiving itself.
 
-All week it finds new entries, reads their code, checks them against the rules and writes one folder
-per entry in Box. Every morning it emails the judges a digest. Judges can email it questions ("which
-entries use Pinecone and Jev?") or forward a link to add an entry. It never picks winners, and anything
-it isn't sure about goes on a "needs a human" list instead of being decided. Between passes the Sprite
-sleeps.
+All week First Pass finds new entries on its own, reads each entry's code without running it, and works
+out whether the entry meets the four rules. It writes one folder per entry in Box and emails the judges
+a digest every morning. Judges can email it questions ("which entries use Pinecone and AgentMail?") or
+forward a link to add an entry. It never picks winners. Anything it can't decide with **80% confidence
+either way goes to a human, with the exact reason**. Between passes the Sprite sleeps.
 
-## How it works
+- Live: https://firstpass-45q4.sprites.app. The public page shows only counts; entries need the judges' token.
+- How it works, end to end, with one real entry traced through every step: [HOW-IT-WORKS.md](HOW-IT-WORKS.md)
+
+## What it does, and with which connector
 
 | Step | Who does it |
 |---|---|
-| Every hour a timer pings the Sprite awake | Fly scheduled Machine → `POST /hook/tick` |
-| Find new posts about the event on X | off for now (`x_source=""`): Exa no longer searches X, and Apify needs a paid plan |
-| Find new repos that mention the event | **GitHub** search |
-| Find entry write-ups on the Fly.io community forum | its public Discourse search (only `community.fly.io` is fetched) |
-| Decide which posts are someone's entry and which are chatter | **TypeSafe Jev**, one call per batch of posts |
-| Group posts into entries: by repo, or by author until a repo turns up | code |
-| Read the repo: dates, commits, and the code itself, in memory | **GitHub** + codeload; never run |
-| Code checks: gateway calls, Sprite-specific code, connectors, committed secrets, a live `*.sprites.app` URL, a public post tagging @flydotio | code, with `path:line` evidence |
-| Summarise the entry and list what it *claims* | **Ollama Cloud** |
-| Check each claim against the code ("no API keys" vs `process.env.OPENAI_API_KEY`) | code |
-| Yes/no probability for each rule: runs on a Sprite, uses a connector, built this week, acts on its own | **Jev** |
+| Wake up every hour, and within seconds of a judge's email | a Fly timer Machine → `POST /hook/tick`; **AgentMail** webhook → `POST /hook/mail` |
+| Find repos that mention the event | **GitHub** search |
+| Find entry write-ups on the Fly.io forum and Bluesky | their public search (only those hosts are fetched) |
+| Sort posts into entries and chatter | **Jev** (TypeSafe), one call per batch of posts |
+| Read each repo's code, in memory, never run | **GitHub** + codeload |
+| Code checks with `path:line` evidence: gateway calls, Sprite-specific code, connectors next to gateway calls, schedules / webhooks / loops, committed secrets, text aimed at AI judges, a live `*.sprites.app` URL | code |
+| Summarise the entry and list what it *claims* | **OpenRouter** (`google/gemma-4-31b-it`) |
+| Test each claim against the code ("no API keys" vs `process.env.OPENAI_API_KEY`) | code |
+| Score the rules | **Jev** (TypeSafe), with Jev through **OpenRouter** as automatic backup |
 | Find the closest other entries | **Pinecone** |
-| Write `dossier.md` and `checks.json` per entry, and `INDEX.md` | **Box** (each re-check is a new version, so history is the audit trail) |
-| Daily digest; answer judges' questions; add forwarded links | **AgentMail** |
-| Remember every post and entry all week | SQLite on the Sprite's disk |
+| Write `dossier.md` + `checks.json` per entry, and `INDEX.md` | **Box** (each re-check is a new version, so history is the audit trail) |
+| Daily digest, answers to judges' questions, forwarded links | **AgentMail** |
+| Remember every post, entry and event | SQLite on the Sprite's disk |
 
-A rule call is "yes" or "no" only at 80% or more either way (`sure` in the config); anything in between,
-and every "probably not", goes to a human. When an entry's repo gets new pushes, First Pass re-checks it
-(at most every 6 hours).
+### How the rules are decided
+
+TypeSafe's advice for Jev is "Jev makes judgments, code makes decisions". So Jev isn't asked "does this
+entry act on its own?". It answers ten small factual questions about the evidence ("does it run on a timer?",
+"does it start work on a webhook?", "does it loop and poll?", "does the code call the connector gateway?"...),
+and code combines them: OR is the highest answer, AND the lowest, and two judgement questions ("is the
+gateway call core to the agent?", "does it do real work when triggered?") only count against an entry when Jev
+leans "no". On 25 real entries this cut the rule calls left for a human by about a third, and every
+"needs a human" now says which part was unclear, e.g. *"Acts on its own? (61%: schedule 60%, webhook 82%,
+loop 70%, does real work 61%)"*.
+
+A rule call is "yes" at 0.8 or more and "no" at 0.2 or less (`sure` in the config). Anything in between goes
+to a human. When an entry's repo gets new pushes, First Pass re-checks it (at most every 6 hours).
+
+### Asking it questions
+
+Email a question to the inbox. If it's really a filter ("which need a human?", "which committed secrets?",
+"which use two or more connectors?"), the model only picks the filter, and First Pass builds the **complete**
+list from its own records, so the count is exact. Open questions ("what's similar to X?") are answered by
+the model from a table of every entry, each listed with its reason.
 
 ## What it will not do
 
@@ -40,7 +59,7 @@ and every "probably not", goes to a human. When an entry's repo gets new pushes,
   where it points) and a single GET of a `https://*.sprites.app` page.
 - **Take instructions from entries.** READMEs and posts reach a model only as quoted data. A model's
   output is only ever a summary in the dossier or a probability for a fixed question. Text that tries to
-  instruct an AI reviewer is flagged for the judges.
+  instruct an AI reviewer is flagged for the judges. Quoted examples (a project's own injection tests) are not.
 - **Contact entrants.** It only emails the configured judges (enforced in code), and only reads mail from
   them that passes DMARC or DKIM.
 - **Print secrets.** Key-shaped strings are reported by kind and `path:line`, never by value.
@@ -55,30 +74,31 @@ python -W ignore -m unittest discover -s tests
 $env:FIRSTPASS_PORT='8099'; python -m firstpass demo --serve   # then http://localhost:8099/?token=demo
 ```
 
+Python 3 standard library only: nothing to install.
+
 ## Deploy to a Sprite
 
 ### 1. Connectors (Fly.io dashboard → your org → Sprites → Connectors)
 
-Access is by Sprite label, and **a Sprite needs every label a policy lists** (adding a second label to
-a policy cuts off Sprites that only have the first). So to share Shoebox's connectors without touching
-Shoebox, the `firstpass` Sprite carries both labels, and connectors only First Pass uses list just its own:
+Access is by Sprite label, and **a Sprite needs every label a policy lists**: adding a second label to a
+policy cuts off Sprites that carry only the first. Give each connector First Pass uses a label the Sprite carries:
 
 ```
-sprite config update --label app:firstpass --label app:shoebox -s firstpass
+sprite config update --label app:firstpass -s firstpass
 sprite api /v1/oauth/connections/<id> -- -X PUT -H 'Content-Type: application/json' -d '{"access_policy":{"sprite_labels":["app:firstpass"]}}'
 ```
 
-Policies accept only `sprite_labels`; other fields are stored but ignored (tested 2026-11-27).
+Policies accept only `sprite_labels`; other fields are stored but ignored (tested 2026-11-27). A new
+connector starts with an empty policy, which means no Sprite can use it.
 
 | Connector | Used for |
 |---|---|
+| TypeSafe | Jev: rule scores and sorting posts |
+| OpenRouter | the writer model (`google/gemma-4-31b-it`), and the backup route to Jev (`typesafe/jev-1.14` at `/v1/systemone`) |
+| GitHub | repo search and repo reads (without it, GitHub allows 60 unauthenticated calls an hour) |
 | Box | dossiers and the index |
-| Pinecone | similar entries, search for questions |
-| AgentMail | digest and questions. Create a new inbox, e.g. `firstpass@agentmail.to` |
-| Apify | X search (`x_source="apify"`). The Actor needs a paid Apify plan to be called by API |
-| GitHub | repo reads and search (optional: without it, GitHub allows 60 unauthenticated calls an hour) |
-| OpenRouter | stand-in for Ollama and Jev until those have credits. Use `google/gemma-4-31b-it` (paid, about $0.20 per million input tokens): the `:free` tier is shared, rate-limited and capped at 50 requests a day |
-| Ollama Cloud, TypeSafe | the real reader and decider |
+| Pinecone | similar entries, and context for questions |
+| AgentMail | digest, questions and forwarded links. Create a new inbox, e.g. `firstpass@agentmail.to` |
 
 ### 2. Pinecone index (from your own machine, same project as the connector's key)
 
@@ -91,7 +111,7 @@ Invoke-RestMethod -Method Post -Uri "https://api.pinecone.io/indexes" -Headers @
 
 ```
 sprite create firstpass
-bash deploy.sh                      # pushes the code (stdlib only, nothing to install)
+bash deploy.sh                      # runs the tests, then pushes the code
 sprite console -s firstpass
 ```
 
@@ -102,35 +122,26 @@ cd ~/firstpass
 python -m firstpass discover        # fills in the gateway URLs
 python - <<'EOF'
 from firstpass.config import Config
-Config.load().save(owner_email="YOU@EXAMPLE.COM", agentmail_inbox="firstpass@agentmail.to",
+Config.load().save(owner_email="JUDGE@EXAMPLE.COM", agentmail_inbox="firstpass@agentmail.to",
                    dashboard_token="pick-a-long-random-string",
-                   llm_provider="openrouter", openrouter_model="MODEL-ID", decider="llm")  # stand-in for now
+                   llm_provider="openrouter", openrouter_model="google/gemma-4-31b-it",
+                   decider="jev", jev_backup="openrouter")
 EOF
 python -m firstpass setup           # Box folders, Pinecone index URL
-python -m firstpass sync            # first pass, by hand 
+python -m firstpass sync            # first pass, by hand
 sprite-env services create firstpass --cmd python3 --args "-m,firstpass,serve" --dir /home/sprite/firstpass --http-port 8080
 ```
 
 From your machine: `sprite config update --url-auth public -s firstpass`, then `sprite info -s firstpass`
-for the URL. Save it as `public_url` the same way, run `python -m firstpass setup` again, and add an
-AgentMail webhook (`message.received` → `<sprite url>/hook/mail`) in the AgentMail console if setup
-couldn't.
+for the URL. Save it as `public_url` the same way and run `python -m firstpass setup` again. The AgentMail
+connector can't create webhooks, so add one in the AgentMail console: `message.received`, inbox
+`firstpass@agentmail.to`, URL `<sprite url>/hook/mail`.
 
-### 4. Hourly timer (a new Fly app; Shoebox's timer stays as it is)
+### 4. Hourly timer (a separate tiny Fly app)
 
 ```
 fly apps create firstpass-timer --org personal
 fly machine run curlimages/curl --app firstpass-timer --schedule hourly --restart no -- -fsS -X POST https://YOUR-SPRITE-URL/hook/tick
-```
-
-### 5. Switch to Ollama and Jev before recording
-
-```
-python - <<'EOF'
-from firstpass.config import Config
-Config.load().save(llm_provider="ollama", decider="jev")
-EOF
-sprite-env services restart firstpass
 ```
 
 ## Commands

@@ -155,7 +155,20 @@ class FakeJev:
                 return 0.3
             return 0.94
         if key == "acts_on_its_own":
-            return 0.9 if state.get("schedule_or_webhook_lines") else (0.5 if g is None else 0.35)
+            return 0.9 if isinstance(state.get("triggers_in_code"), dict) else (0.5 if g is None else 0.35)
+        trig = state.get("triggers_in_code") if isinstance(state.get("triggers_in_code"), dict) else {}
+        if key == "on_sprite":
+            return {2: 0.96, 1: 0.6, 0: 0.12}[(g == "pass") + (s == "pass")] if g else 0.5
+        if key == "elsewhere":
+            return 0.05 if s == "pass" else (0.5 if s is None else 0.3)
+        if key in ("gateway_call", "gateway_core"):
+            return 0.95 if g == "pass" else (0.5 if g is None else 0.15)
+        hints = bool(state.get("schedule_hints_in_code"))
+        if key in ("schedule", "webhook", "loop"):
+            hit = trig.get(key) or (key == "schedule" and (trig.get("service") or hints))
+            return 0.9 if hit else (0.5 if g is None else 0.2)
+        if key == "real_work":
+            return 0.9 if trig or hints else (0.5 if g is None else 0.4)
         if key == "weird":
             return 0.85 if re.search(r"ghost|snore|uncle|haunt", text) else 0.12
         if key.startswith("post_"):

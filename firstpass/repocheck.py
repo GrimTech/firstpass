@@ -43,6 +43,23 @@ CHECKPOINT = re.compile(r"\bcheckpoints?\b", re.I)
 SCHEDULE = re.compile(
     r"\bcron\b|--schedule\b|\bschedule[ds]?\b|setInterval\(|\bwebhooks?\b|/hooks?/|\bapscheduler\b|\bperiodic\b"
     r"|\bevery (?:hour|day|minute|\d+ ?(?:min|minutes|hours?))\b", re.I)
+# What makes an agent act on its own, by kind. Each needs code (or CI/deploy config), not prose.
+TRIGGERS: dict[str, re.Pattern] = {
+    "schedule": re.compile(
+        r"\bcron\s*[:=(]|- cron:|\bcrontab\b|node-cron|\bcroner\b|\bapscheduler\b|(?:Blocking|Background|AsyncIO)Scheduler"
+        r"|schedule\.every\(|@Scheduled\b|setInterval\(|time\.NewTicker|time\.Tick\(|--schedule\b|\bsupercronic\b"
+        r"|[\"'`](?:[\d*/,-]+\s+){4}[\d*/,-]+[\"'`]|\bschedule\s*=\s*[\"'](?:hourly|daily|weekly|monthly)", re.I),
+    "webhook": re.compile(
+        r"(?:\.(?:post|route|api_route|all|HandleFunc|Handle|add_route|add_post)|\bpath(?:name)?\s*===?|\burl\.pathname\s*===?|\bcase)"
+        r"\s*\(?\s*[\"'`][^\"'`]*(?:hook|webhook|inbound|callback|/events|/tick|/cron|/wake)[^\"'`]*[\"'`]"
+        r"|create_webhook|webhooks\.create|registerWebhook|/v0/webhooks|/2\.0/webhooks", re.I),
+    "service": re.compile(r"sprite-env\s+services\s+(?:create|add|start|put)|/\.sprite/api\.sock[^\n]*services"
+                          r"|\bsystemctl\s+enable\b|\bpm2\s+start\b", re.I),
+}
+NEAR = 8  # lines either side of a gateway call
+LOOP = re.compile(r"^\s*(?:while\s*\(?\s*(?:True|true|1)\s*\)?\s*[:{]?|for\s*\{|for\s*\(\s*;;\s*\)|loop\s*\{)", re.M)
+SLEEP = re.compile(r"time\.sleep\(|asyncio\.sleep\(|await\s+(?:sleep|delay|setTimeout)\(|time\.Sleep\(|"
+                   r"tokio::time::sleep|Thread\.sleep\(|setTimeout\(|\.wait\(\s*\d", re.I)
 
 CONNECTORS: dict[str, re.Pattern] = {
     "Box": re.compile(r"\bbox\.com\b|\bbox[_ -]?(?:api|client|sdk)\b|/2\.0/(?:files|folders)\b", re.I),
@@ -128,6 +145,7 @@ def scan_tarball(data: bytes) -> dict:
     facts: dict = {
         "readme": "", "readme_path": None, "license": False, "tests": False, "dockerfile": False,
         "gateway": [], "gateway_providers": {}, "sprite": {}, "checkpoints": [], "schedule": [],
+        "triggers": {"schedule": [], "webhook": [], "loop": [], "service": []},
         "connectors": {}, "connectors_code": {}, "connectors_near_gateway": {}, "gateway_discovery": None,
         "env_keys": {}, "secrets": [], "secrets_fixtures": [], "env_files": [], "injection": [], "injection_quoted": [], "sprite_urls": [],
         "skipped_large": 0,
@@ -178,6 +196,9 @@ def scan_tarball(data: bytes) -> dict:
 
 FIXTURE_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|fixtures?|mocks?|examples?|samples?|demo\w*|testdata)(/|$)"
                           r"|(fixture|mock|demo|sample|example)s?\.[a-z]+$|\.(test|spec)\.[jt]sx?$|(^|/)test_[^/]+$")
+# Marketing sites, mockups and docs folders describe the agent; they aren't the agent.
+DOC_PATH = re.compile(r"(?i)(^|/)(docs?|mockups?|landing|marketing|website|www|slides|design|blog)(/|$)"
+                      r"|(^|/)apps?/(site|landing|marketing|docs?)/")
 SNAPSHOT_PATH = re.compile(r"(?i)(^|/)(snapshots?|evidence|openapi|vendor\w*|third_party)(/|$)|openapi|swagger")
 CONFIG_EXT = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".env"}
 CANON = {name.lower().replace(" ", ""): name for name in CONNECTORS}
@@ -189,6 +210,8 @@ def file_kind(path: str) -> str:
     """doc | fixture | snapshot | config | code. Only code (and config) count as evidence."""
     low = path.lower()
     if low.endswith((".md", ".txt", ".rst")) or "/" not in low and low.startswith(("readme", "license")):
+        return "doc"
+    if DOC_PATH.search(low):
         return "doc"
     if SNAPSHOT_PATH.search(low):
         return "snapshot"
@@ -206,11 +229,13 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
     kind = file_kind(path)
     evidence = kind in ("code", "config")
     file_has_gateway = False
+    gw_lines: list[int] = []
     for i, line in enumerate(text.splitlines(), 1):
         if len(line) > 2000:
             line = line[:2000]
         if evidence and GATEWAY.search(line):
             file_has_gateway = True
+            gw_lines.append(i)
             _add(facts["gateway"], {**_hit(path, i, line), "kind": kind}, 12)
             if DISCOVERY.search(line) and not facts.get("gateway_discovery"):
                 facts["gateway_discovery"] = f"{path}:{i}"
@@ -221,6 +246,10 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
             for label, rx in SPRITE.items():
                 if rx.search(line):
                     _add(facts["sprite"].setdefault(label, []), f"{path}:{i}", 5)
+        if evidence:  # code, plus CI and deploy config (GitHub Actions cron, fly.toml, crontabs)
+            for tkind, rx in TRIGGERS.items():
+                if rx.search(line):
+                    _add(facts["triggers"][tkind], _hit(path, i, line), 5)
         if kind == "code":
             if CHECKPOINT.search(line):
                 _add(facts["checkpoints"], f"{path}:{i}", 6)
@@ -244,11 +273,18 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
             u = u.rstrip(".,;:!?")
             if u not in facts["sprite_urls"]:
                 _add(facts["sprite_urls"], u, 5)
+    if kind == "code" and SLEEP.search(text):  # a forever-loop that sleeps between rounds
+        for m in LOOP.finditer(text):
+            i = text.count("\n", 0, m.start()) + 1
+            _add(facts["triggers"]["loop"], _hit(path, i, text.splitlines()[i - 1] if i <= text.count("\n") + 1 else m.group(0)), 5)
     if file_has_gateway and kind == "code":
+        # A connector counts only when named within a few lines of a gateway call.
+        lines = text.splitlines()
+        near = sorted({j for g in gw_lines for j in range(max(1, g - NEAR), min(len(lines), g + NEAR) + 1)})
         for name, rx in LOOSE.items():
-            m = rx.search(text)
-            if m:
-                facts["connectors_near_gateway"].setdefault(name, f"{path}:{text.count(chr(10), 0, m.start()) + 1}")
+            j = next((j for j in near if rx.search(lines[j - 1][:2000])), None)
+            if j:
+                facts["connectors_near_gateway"].setdefault(name, f"{path}:{j}")
 
 
 def inspect_repo(github, full: str, event_start: str, max_bytes: int) -> dict:

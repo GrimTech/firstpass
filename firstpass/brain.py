@@ -79,22 +79,76 @@ def _evidence(facts: dict | None, checks: list[dict], claims: list[dict], posts:
             "first_commit_in_window", "description")},
         "code_checks": [{k: c[k] for k in ("label", "result", "evidence")} for c in checks],
         "claims_vs_code": claims,
-        "schedule_or_webhook_lines": [h["text"] for h in code.get("schedule", [])[:5]],
+        "triggers_in_code": {k: [f"{h['at']}: {h['text']}" for h in v]
+                             for k, v in (code.get("triggers") or {}).items() if v} or "none found",
+        "schedule_hints_in_code": [f"{h['at']}: {h['text']}" for h in code.get("schedule", [])[:5]],
+        "gateway_lines": [f"{h['at']} ({h.get('kind', 'code')}): {h['text']}" for h in code.get("gateway", [])[:6]],
         "sprite_signals": code.get("sprite", {}),
         "posts": [_clip(p.get("text") or "", 600) for p in posts[:3]],
         "readme_excerpt": _clip(code.get("readme") or "", 2500),
     }
 
 
+# "Jev makes judgments, code makes decisions" (TypeSafe's advice): Jev answers small
+# single-fact questions, and code combines them into the four rules. OR is max, AND is
+# min. The two judgement questions ("is the gateway core?", "does it do real work?") are
+# vetoes: they only pull a rule down when Jev leans "no" (below 0.5). Tested on 25 real
+# entries on 2026-11-30: a plain AND left 19 rule calls unsure, the veto 11 (was 16).
+PARTS: dict[str, str] = {
+    "on_sprite": "Is there evidence that this agent itself runs on a Fly.io Sprite: deploy steps that create or push "
+                 "to a Sprite, sprite-env services, a sprites.app URL for this agent, or code that uses the Sprite's own API?",
+    "elsewhere": "Is there evidence that the agent runs only somewhere other than a Fly.io Sprite (only on a laptop, "
+                 "Vercel, Cloudflare, a plain Fly Machines app or another cloud)?",
+    "gateway_call": "Does the agent's code send requests to an outside service through the Sprites connector gateway "
+                    "(api.sprites.dev/v1/gateway/<service>/...)?",
+    "gateway_core": "Are those gateway calls part of what the agent does when it runs, rather than only in a test, "
+                    "a sample, a setup script or a plan in the docs?",
+    "built_this_week": RULES["built_this_week"],
+    "schedule": "Does the agent run on a timer or schedule (cron, a scheduled job, setInterval, a timer that pings it)?",
+    "webhook": "Does the agent start work when an outside service sends it an event (a webhook, an inbound email, "
+               "a GitHub event)?",
+    "loop": "Does the agent keep running in a loop that checks for new work by itself (polling or watching)?",
+    "real_work": "When it is triggered, does the agent do real work without a person typing into it, rather than "
+                 "only answering chat messages or commands?",
+    "weird": "Would most people call this agent strange, whimsical or delightfully odd "
+             "(a candidate for a 'strangest agent' award)?",
+}
+PART_LABELS = {"on_sprite": "runs on a Sprite", "elsewhere": "runs only elsewhere", "gateway_call": "calls the gateway",
+               "gateway_core": "gateway is core", "built_this_week": "built this week", "schedule": "schedule",
+               "webhook": "webhook", "loop": "loop", "real_work": "does real work", "weird": "weird"}
+# Which parts each rule is made of, for showing judges why.
+RULE_PARTS = {"runs_on_sprite": ("on_sprite", "elsewhere"), "uses_connector": ("gateway_call", "gateway_core"),
+              "built_this_week": ("built_this_week",), "acts_on_its_own": ("schedule", "webhook", "loop", "real_work")}
+
+
+def _veto(p: float, v: float) -> float:
+    return p if v >= 0.5 else min(p, v)
+
+
+def combine(parts: dict[str, float]) -> dict[str, float]:
+    p = lambda k: parts.get(k, 0.5)  # noqa: E731
+    return {
+        "runs_on_sprite": min(p("on_sprite"), 1 - p("elsewhere")),
+        "uses_connector": _veto(p("gateway_call"), p("gateway_core")),
+        "built_this_week": p("built_this_week"),
+        "acts_on_its_own": _veto(max(p("schedule"), p("webhook"), p("loop")), p("real_work")),
+        "weird": p("weird"),
+    }
+
+
+def explain(rule: str, parts: dict[str, float]) -> str:
+    """'schedule 20%, webhook 61%, ...' for one rule."""
+    return ", ".join(f"{PART_LABELS[k]} {round(parts[k] * 100)}%" for k in RULE_PARTS.get(rule, ()) if k in parts)
+
+
 def judge_rules(jev, facts, checks, claims, posts, summary) -> dict:
-    """One Jev call: a yes/no probability for each rule, plus the weirdness flag."""
+    """One Jev call with small single-fact questions; code combines them into the rules.
+    Returns the rule probabilities, ``weird`` and ``parts`` (Jev's raw answers)."""
     state = _evidence(facts, checks, claims, posts, summary)
-    questions = {k: {"type": "noul", "instructions": q} for k, q in RULES.items()}
-    questions["weird"] = {"type": "noul", "instructions": (
-        "Would most people call this agent strange, whimsical or delightfully odd "
-        "(a candidate for a 'strangest agent' award)?")}
+    questions = {k: {"type": "noul", "instructions": q} for k, q in PARTS.items()}
     ans = jev.decide(state, questions)
-    return {k: float((ans.get(k) or {}).get("noul", 0.5)) for k in questions}
+    parts = {k: min(max(float((ans.get(k) or {}).get("noul", 0.5)), 0.0), 1.0) for k in questions}
+    return {**combine(parts), "parts": parts}
 
 
 def band(p: float, sure: float) -> str:
