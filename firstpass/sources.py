@@ -143,7 +143,8 @@ def from_github_repo(repo: dict) -> dict:
     """A repo found by search is a post with no text but its description."""
     full = repo["full_name"].lower()
     return {
-        "url": repo["html_url"], "source": "github", "author": repo.get("owner", {}).get("login", "").lower(),
+        "url": repo["html_url"], "source": "github", "full_name": repo["full_name"],
+        "author": repo.get("owner", {}).get("login", "").lower(),
         "author_name": repo.get("owner", {}).get("login", ""),
         "text": repo.get("description") or "", "created_at": _iso(repo.get("created_at")),
         "links": [f"https://github.com/{full}"] + ([repo["homepage"]] if repo.get("homepage") else []),

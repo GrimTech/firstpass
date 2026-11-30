@@ -188,6 +188,19 @@ class FirstPass:
                         found += [sources.from_github_repo(r) for r in repos]
             except Exception as e:
                 self.log(f"GitHub search failed: {str(e)[:200]}")
+        if cfg.github_wide_query:
+            named = {p["url"] for p in found}
+            try:
+                for q in cfg.github_wide_query.split("|"):
+                    if q.strip():
+                        for r in self.github.search_repos(q.strip().format(start=cfg.event_start), pages=2):
+                            p = sources.from_github_repo(r)
+                            if p["url"] not in named:
+                                p["needs_sorting"] = True  # Jev decides whether it's an entry
+                                found.append(p)
+                                named.add(p["url"])
+            except Exception as e:
+                self.log(f"GitHub wide search failed: {str(e)[:200]}")
         if self.forum:
             try:
                 posts = self.forum(cfg.forum_query, cfg.event_start)
@@ -230,6 +243,22 @@ class FirstPass:
                 rep["errors"].append(f"sorting posts: {str(e)[:120]}")
                 skip = {p["url"] for p in batch}
                 fresh = [p for p in fresh if p["url"] not in skip]
+        wide = [p for p in fresh if p.get("needs_sorting")]
+        for i in range(0, len(wide), 8):  # one Jev call per batch of repos
+            batch = wide[i : i + 8]
+            try:
+                info = [{"full_name": p.get("full_name"), "description": p.get("text"), "created_at": p.get("created_at"),
+                         "readme": self.github.readme(p["full_name"]) if hasattr(self.github, "readme") else ""}
+                        for p in batch]
+                for p, pr in zip(batch, brain.which_repos_are_entries(self.jev, info, self.cfg.event_name)):
+                    probs[p["url"]] = pr
+            except Exception as e:
+                self.log(f"sorting repos failed, will retry next pass: {str(e)[:200]}")
+                skip = {p["url"] for p in batch}
+                fresh = [p for p in fresh if p["url"] not in skip]
+        if wide:
+            self.log(f"wide GitHub search: {len(wide)} new repos, "
+                     f"{sum(1 for p in wide if probs.get(p['url'], 0) >= self.cfg.entry_threshold)} look like entries")
         for p in fresh:
             pr = probs.get(p["url"], 0.75)  # a repo that names the event is very likely an entry
             rep["posts"] += 1

@@ -218,4 +218,12 @@ def added(entries: list[dict], link) -> tuple[str, str]:
     if not entries:
         return answer("I couldn't find a post or GitHub link in that email, so nothing was added.", [], link)
     head = f"Added and checked {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}:"
-    return answer(head, entries, link)
+    from .brain import band  # noqa: F401  (rule_calls uses it)
+    why = {}
+    for e in entries:
+        calls = rule_calls(e, 0.8)
+        bits = [f"{RULE_LABELS[k]}: {WORD[calls[k]]}" for k in RULES if k in calls]
+        need = "; ".join(e.get("needs_human") or [])
+        why[e["id"]] = ((e.get("one_liner") or "") + ". " if e.get("one_liner") else "") + ", ".join(bits) + (
+            f". Needs you: {need}" if need else ". Nothing needs you.")
+    return answer(head, entries, link, why, len(entries))

@@ -186,6 +186,22 @@ def band(p: float, sure: float) -> str:
     return "unsure"
 
 
+def which_repos_are_entries(jev, repos: list[dict], event: str) -> list[float]:
+    """For repos found by a wide search (built on Sprites, but never naming the event): the
+    probability that each is an entry. ``repos``: {full_name, description, created_at, readme}."""
+    if not repos:
+        return []
+    state = {"event": config.Config.event_about, "repos": [
+        {"n": i, "repo": r.get("full_name"), "description": r.get("description") or "", "created_at": r.get("created_at"),
+         "readme_start": _clip(r.get("readme") or "", 1200)} for i, r in enumerate(repos)]}
+    questions = {f"repo_{i}": {"type": "noul", "instructions": (
+        f"Is repo n={i} an entry built for {event}: an agent on Fly.io Sprites, made during the event week, "
+        "rather than an unrelated project, a library or tool, a template, a fork, or a copy generated from "
+        "another project?")} for i in range(len(repos))}
+    ans = jev.decide(state, questions)
+    return [float((ans.get(f"repo_{i}") or {}).get("noul", 0.5)) for i in range(len(repos))]
+
+
 def which_are_entries(jev, posts: list[dict], event: str = "Fly.io Hacksgiving") -> list[float]:
     """For each post, the probability that it presents someone's own entry."""
     if not posts:

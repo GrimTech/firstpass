@@ -531,6 +531,15 @@ class GitHubClient:
                 return []
             raise
 
+    def readme(self, full: str, limit: int = 1500) -> str:
+        """The start of a repo's README, or "" if there is none."""
+        try:
+            res = net.request("GET", f"{self.base}/repos/{full}/readme", headers={**_bearer(self.key),
+                              "Accept": "application/vnd.github.raw"}, raw=True, retries=1, timeout=20, max_bytes=20000)
+            return (res.decode("utf-8", "replace") if isinstance(res, (bytes, bytearray)) else str(res))[:limit]
+        except Exception:
+            return ""
+
     def search_repos(self, query: str, pages: int = 4) -> list[dict]:
         """Newest-updated first, up to ``pages`` x 100 repos (search allows ~10-30 calls a minute)."""
         items: list[dict] = []

@@ -3,6 +3,8 @@ import os
 import sys
 import tempfile
 import unittest
+
+import firstpass.brain as brain_mod
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -321,12 +323,30 @@ class Mail(unittest.TestCase):
         self.assertEqual(res["total"], len(want))
         self.assertGreater(len(want), 1)
 
+    def test_wide_search_repos_are_sorted_by_jev(self):
+        a = make_agent(github_query="", github_wide_query='"Fly.io Sprite" created:>={start}', forum_query="",
+                       bluesky_query="", x_source="")
+        asked = []
+        real = brain_mod.which_repos_are_entries
+        def spy(jev, repos, event):
+            asked.extend(r["full_name"] for r in repos)
+            return [0.1 if "lantern" in r["full_name"] else 0.9 for r in repos]
+        brain_mod.which_repos_are_entries = spy
+        try:
+            a.sync()
+        finally:
+            brain_mod.which_repos_are_entries = real
+        self.assertTrue(asked)  # every wide-search repo went to Jev first
+        statuses = {p["url"]: p["status"] for p in (a.store.post(f"https://github.com/{n}") for n in asked) if p}
+        self.assertTrue(all(v == ("chatter" if "lantern" in u else "entry") for u, v in statuses.items()), statuses)
+
     def test_event_config_drives_rules_and_search(self):
         from firstpass import config
         rules = {"is_actor": {"label": "Is an Actor", "question": "Is this an Apify Actor?"},
                  "priced_per_event": {"label": "Pay per event", "question": "Is it priced per event or usage?"}}
         a = make_agent(event_name="Other Challenge", event_rules=rules, github_query="otherthing created:>={start}",
-                       event_start="2025-11-03", platform_checks=False, forum_query="", bluesky_query="", x_source="")
+                       event_start="2025-11-03", platform_checks=False, forum_query="", bluesky_query="", x_source="",
+                       github_wide_query="")
         a.sync()
         self.assertEqual(a.github.searches, ["otherthing created:>=2025-11-03"])
         done = a.store.entries("checked")

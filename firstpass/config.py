@@ -22,7 +22,9 @@ RULES: dict[str, str] = {
     "uses_connector": "Does the agent call at least one Sprites connector, i.e. an external service "
     "reached through the Sprites connector gateway (api.sprites.dev/v1/gateway)?",
     "built_this_week": "Was the project built during Hacksgiving week (Monday 23 to Sunday 29 November "
-    "2026), rather than being older work that was resubmitted?",
+    "2026, Pacific time), rather than being older work that was resubmitted? Dates in the evidence are UTC: "
+    "the week runs from 2026-11-23T08:00Z to 2026-11-30T07:59Z, so a repo created or pushed on 30 November "
+    "UTC before 08:00 is inside the week.",
     "acts_on_its_own": "Does it do work on its own over time (on a schedule, a webhook, or a loop), "
     "rather than only answering when a person types into it?",
 }
@@ -88,7 +90,7 @@ class Config:
     event_tag: str = "flydotio"  # entries tag this account
     # What the event is, in one sentence, for the decider.
     event_about: str = ("Fly.io Hacksgiving 2026: an agent that runs on Fly.io Sprites using at least one connector, "
-                        "built during 23-29 November 2026.")
+                        "built during 23-29 November 2026, Pacific time (2026-11-23T08:00Z to 2026-11-30T07:59Z in UTC).")
     # The rulebook. Empty means Hacksgiving's four rules (RULES below), scored through Jev's small
     # questions. Any other event gives its own: {"key": {"label": "...", "question": "..."}}, and
     # each rule is asked of Jev as written.
@@ -108,6 +110,10 @@ class Config:
     x_queries: str = "hacksgiving since:{start}|@flydotio sprite since:{start}|@flydotio agent since:{start}"
     github_query: str = "hacksgiving created:>={start}|hacksgiving in:readme created:>={start}"
     bluesky_query: str = "hacksgiving"
+    # Repos that never say "hacksgiving" but are built on Sprites this week. They may be unrelated
+    # Sprite projects, so Jev decides which are entries (from description, dates and README start).
+    github_wide_query: str = ('"Fly.io Sprite" created:>={start}|"sprites.dev" in:readme created:>={start}'
+                              '|"sprites.app" in:readme created:>={start}|"fly.io sprites" in:readme created:>={start}')
     # The Fly.io community forum (Discourse). Only this host is fetched.
     forum_url: str = "https://community.fly.io"
     forum_query: str = "hacksgiving"
