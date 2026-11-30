@@ -248,6 +248,6 @@ def _author_from_url(u: str) -> str:
     return ""
 
 
-def mentions_event(post: dict, tag: str) -> bool:
+def mentions_event(post: dict, tag: str, keyword: str = "hacksgiving") -> bool:
     t = (post.get("text") or "").lower()
-    return "hacksgiving" in t or (f"@{tag}" in t and bool(re.search(r"\b(sprites?|agent)\b", t)))
+    return (keyword.lower() in t if keyword else False) or (f"@{tag}" in t and bool(re.search(r"\b(sprites?|agent)\b", t)))

@@ -16,6 +16,7 @@ from . import brain, checks, net, query, report, sources, sprite
 from .clients import (AgentMailClient, ApifyClient, BlockedByGateway, BoxClient, ExaClient, FallbackDecider, GitHubClient,
                       JevClient,
                       LLMDecider, OllamaClient, OpenAICompatClient, PineconeVectorClient)
+from . import config
 from .config import RULE_LABELS, Config
 from .net import HTTPError
 from .repocheck import inspect_repo
@@ -57,6 +58,7 @@ class FirstPass:
     def __init__(self, cfg: Config, store: Store, *, box, llm, jev, pinecone, mail, github, apify=None, exa=None,
                  bluesky=None, forum=None, unshorten=net.safe_unshorten, probe=net.safe_probe, log=None):
         self.cfg = cfg
+        config.apply_event(cfg.event_rules)  # this event's rulebook, everywhere
         self.store = store
         self.box = box
         self.llm = llm
@@ -212,7 +214,7 @@ class FirstPass:
             seen.add(p["url"])
             if re.sub(r"^(bsky|forum):", "", p.get("author", "")) in self.cfg.ignored:
                 continue
-            if p["source"] in SOCIAL and not sources.mentions_event(p, self.cfg.event_tag):
+            if p["source"] in SOCIAL and not sources.mentions_event(p, self.cfg.event_tag, self.cfg.forum_query or self.cfg.bluesky_query):
                 continue
             fresh.append(p)
         social = [p for p in fresh if p["source"] in SOCIAL]
@@ -220,7 +222,7 @@ class FirstPass:
         for i in range(0, len(social), 12):  # one Jev call per batch of posts
             batch = social[i : i + 12]
             try:
-                for p, pr in zip(batch, brain.which_are_entries(self.jev, batch)):
+                for p, pr in zip(batch, brain.which_are_entries(self.jev, batch, self.cfg.event_name)):
                     probs[p["url"]] = pr
             except Exception as e:  # leave the batch unstored, so the next pass tries it again
                 self.log(f"sorting posts failed, will retry next pass: {str(e)[:200]}")
@@ -310,13 +312,16 @@ class FirstPass:
         e = self.store.entry(entry_id)
         posts = self.store.posts_for(entry_id)
         self.log(f"checking #{entry_id} {e.get('repo') or e.get('author')}")
-        facts = inspect_repo(self.github, e["repo"], self.cfg.event_start, self.cfg.max_repo_mb * 1_000_000) \
+        facts = inspect_repo(self.github, e["repo"], self.cfg.event_start, self.cfg.max_repo_mb * 1_000_000,
+                             self.cfg.event_hint_regex, self.cfg.event_file_regex) \
             if e.get("repo") else None
         probes = self._probes(e, posts, facts)
         found = checks.code_checks(facts, posts, probes, self.cfg.event_start, self.cfg.event_tag)
+        if not self.cfg.platform_checks:  # Sprites-specific checks mean nothing for another event
+            found = [c for c in found if c["id"] not in ("gateway", "sprite", "connectors", "live", "post")]
         summary = brain.summarise(self.llm, posts, facts)
         claims = checks.verify_claims(summary["claims"], facts)
-        rules = brain.judge_rules(self.jev, facts, found, claims, posts, summary)
+        rules = brain.judge_rules(self.jev, facts, found, claims, posts, summary, self.cfg.event_about)
         weird = rules.pop("weird", None)
         parts = rules.pop("parts", {})
         needs = self._needs_human(e, facts, found, rules, claims, parts)

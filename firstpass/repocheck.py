@@ -138,8 +138,11 @@ def _hit(path: str, lineno: int, line: str) -> dict:
     return {"at": f"{path}:{lineno}", "text": line.strip()[:140]}
 
 
-def scan_tarball(data: bytes) -> dict:
-    """Facts from a gzipped tarball of a repo, read entirely in memory."""
+def scan_tarball(data: bytes, hint: str = "", file_rx: str = "") -> dict:
+    """Facts from a gzipped tarball of a repo, read entirely in memory. ``hint`` and
+    ``file_rx`` are the event's own patterns: matching lines and paths are collected."""
+    hint_rx = re.compile(hint, re.I) if hint else None
+    path_rx = re.compile(file_rx, re.I) if file_rx else None
     files: list[str] = []
     langs: Counter = Counter()
     facts: dict = {
@@ -148,7 +151,7 @@ def scan_tarball(data: bytes) -> dict:
         "triggers": {"schedule": [], "webhook": [], "loop": [], "service": []},
         "connectors": {}, "connectors_code": {}, "connectors_near_gateway": {}, "gateway_discovery": None,
         "env_keys": {}, "secrets": [], "secrets_fixtures": [], "env_files": [], "injection": [], "injection_quoted": [], "sprite_urls": [],
-        "skipped_large": 0,
+        "skipped_large": 0, "event_hints": [], "event_files": [],
     }
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for member in tar:
@@ -159,6 +162,8 @@ def scan_tarball(data: bytes) -> dict:
                 continue
             path = "/".join(parts)
             files.append(path)
+            if path_rx and path_rx.search(path):
+                _add(facts["event_files"], path, 30)
             low = path.lower()
             name = parts[-1].lower()
             ext = _ext(path)
@@ -187,6 +192,10 @@ def scan_tarball(data: bytes) -> dict:
                 facts["readme"] = text[:8000]
                 facts["readme_path"] = path
             _scan_text(path, text, facts)
+            if hint_rx and file_kind(path) in ("code", "config"):
+                for i, line in enumerate(text.splitlines(), 1):
+                    if hint_rx.search(line[:2000]):
+                        _add(facts["event_hints"], _hit(path, i, line), 20)
     facts["files"] = len(files)
     facts["file_list"] = files[:400]
     facts["languages"] = dict(langs.most_common(6))
@@ -287,7 +296,7 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
                 facts["connectors_near_gateway"].setdefault(name, f"{path}:{j}")
 
 
-def inspect_repo(github, full: str, event_start: str, max_bytes: int) -> dict:
+def inspect_repo(github, full: str, event_start: str, max_bytes: int, hint: str = "", file_rx: str = "") -> dict:
     """Everything First Pass knows about one repo. Raises on network errors."""
     from .net import HTTPError
 
@@ -322,7 +331,7 @@ def inspect_repo(github, full: str, event_start: str, max_bytes: int) -> dict:
         facts["code_note"] = f"repo is {meta.get('size', 0) // 1024} MB; code not read"
         return facts
     try:
-        facts["code"] = scan_tarball(github.tarball(full, facts["default_branch"], max_bytes))
+        facts["code"] = scan_tarball(github.tarball(full, facts["default_branch"], max_bytes), hint, file_rx)
     except Exception as e:  # too large, empty repo, network: the metadata still stands
         facts["code"] = None
         facts["code_note"] = f"code not read: {str(e)[:120]}"

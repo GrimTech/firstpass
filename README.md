@@ -1,16 +1,53 @@
 # First Pass
 
-**A first-pass agent for hackathon judges, living on a Fly.io Sprite.** Built for Hacksgiving 2026, and
-pointed at Hacksgiving itself.
+**A first-pass reviewer for any pile of submissions and a rulebook.** It lives on a Fly.io Sprite, finds
+submissions on its own, checks each one against written rules with evidence from its code, settles the
+clear cases, and hands only the judgment calls to a human, with the exact reason.
 
-All week First Pass finds new entries on its own, reads each entry's code without running it, and works
-out whether the entry meets the four rules. It writes one folder per entry in Box and emails the judges
-a digest every morning. Judges can email it questions ("which entries use Pinecone and AgentMail?") or
-forward a link to add an entry. It never picks winners. Anything it can't decide with **80% confidence
-either way goes to a human, with the exact reason**. Between passes the Sprite sleeps.
+Anything it can't decide with **80% confidence either way goes to a human**. It never runs submitted code,
+never contacts the people who submitted, and never ranks.
+
+**The proof: Hacksgiving 2026.** First Pass ran all week against the hackathon it was built for: about 290
+real entries found on GitHub, the Fly forum and Bluesky, each scored live against the four rules. Judges get
+a dossier per entry in Box, a daily digest, and answers to emailed questions ("which entries need a human?"
+comes back in about 30 seconds with the complete list).
+
+**Not hard-wired to one event.** The event is configuration: its name, search terms, date window and the
+rules' wording. To show it, the same code ran once on a different public set with a different rulebook: the
+[Apify $1M Challenge](https://docs.apify.com/legal/challenge-terms-and-conditions) (new Actors for the Apify
+Store, Nov 2025 to Jan 2026), checked for "is an Actor", "new for the challenge", "pay per event or usage",
+"README and schemas" and "no banned sites". Each event has its own database, Box folder and `INDEX.md`.
+
+**Where it fits next**, same machinery, different rulebook:
+- marketplace and app-store review (Apify Store Actors, Box's integration directory);
+- conference talk proposals (a CFP with written criteria);
+- grant and accelerator applications;
+- take-home coding tests;
+- checking contributions against an open-source project's contributing guide.
 
 - Live: https://firstpass-45q4.sprites.app. The public page shows only counts; entries need the judges' token.
 - How it works, end to end, with one real entry traced through every step: [HOW-IT-WORKS.md](HOW-IT-WORKS.md)
+
+## Running it on another event
+
+Give the event its own data folder and config. Leave `event_rules` empty for Hacksgiving's rules, or write
+your own; each rule is then asked of Jev as written:
+
+```
+FIRSTPASS_DATA_DIR=~/.firstpass-myevent python -m firstpass setup   # own Box folder: First Pass/<event_name>/
+```
+
+```json
+{
+  "event_name": "My Challenge", "event_start": "2025-11-03", "event_end": "2026-01-31T23:59:59Z",
+  "event_about": "One sentence on what the event is and what counts.",
+  "github_query": "\"my challenge\" in:readme created:2025-11-01..2026-01-31",
+  "forum_query": "", "bluesky_query": "", "x_source": "",
+  "event_rules": {"is_actor": {"label": "Is an Apify Actor", "question": "Is this repository an Apify Actor ...?"}},
+  "event_hint_regex": "Actor\\.charge|pay_per_event", "event_file_regex": "(^|/)\\.actor/|input_schema",
+  "platform_checks": false, "pinecone_namespace": "my-challenge", "agentmail_inbox": ""
+}
+```
 
 ## What it does, and with which connector
 

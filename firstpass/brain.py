@@ -12,6 +12,7 @@ import re
 
 from .checks import CLAIM_KINDS
 from .clients import parse_json_object
+from . import config
 from .config import RULES, TAGS
 
 SUMMARY_SYSTEM = """You write the first-pass notes a hackathon judge reads before looking at an entry.
@@ -68,11 +69,16 @@ def summarise(llm, posts: list[dict], facts: dict | None) -> dict:
     }
 
 
-def _evidence(facts: dict | None, checks: list[dict], claims: list[dict], posts: list[dict], summary: dict) -> dict:
+def _evidence(facts: dict | None, checks: list[dict], claims: list[dict], posts: list[dict], summary: dict,
+              event: str = "") -> dict:
     code = (facts or {}).get("code") or {}
+    extra = {}
+    if code.get("event_hints") or code.get("event_files"):  # evidence this event's rulebook asked for
+        extra = {"event_specific_lines": [f"{h['at']}: {h['text']}" for h in code.get("event_hints", [])[:15]],
+                 "event_specific_files": code.get("event_files", [])[:20]}
     return {
-        "event": "Fly.io Hacksgiving 2026: an agent that runs on Fly.io Sprites using at least one connector, "
-                 "built during 23-29 November 2026.",
+        **extra,
+        "event": event or config.Config.event_about,
         "summary": summary.get("summary"),
         "repo": {k: (facts or {}).get(k) for k in (
             "repo", "reachable", "created_at", "fork", "parent", "commits_in_window", "commit_before_start",
@@ -141,10 +147,17 @@ def explain(rule: str, parts: dict[str, float]) -> str:
     return ", ".join(f"{PART_LABELS[k]} {round(parts[k] * 100)}%" for k in RULE_PARTS.get(rule, ()) if k in parts)
 
 
-def judge_rules(jev, facts, checks, claims, posts, summary) -> dict:
-    """One Jev call with small single-fact questions; code combines them into the rules.
+def judge_rules(jev, facts, checks, claims, posts, summary, event: str = "") -> dict:
+    """One Jev call. For Hacksgiving: small single-fact questions that code combines into
+    the rules. For any other rulebook: each rule asked as written.
     Returns the rule probabilities, ``weird`` and ``parts`` (Jev's raw answers)."""
-    state = _evidence(facts, checks, claims, posts, summary)
+    state = _evidence(facts, checks, claims, posts, summary, event)
+    if not config.is_hacksgiving():
+        questions = {k: {"type": "noul", "instructions": q} for k, q in RULES.items()}
+        questions["weird"] = {"type": "noul", "instructions": PARTS["weird"]}
+        ans = jev.decide(state, questions)
+        got = {k: min(max(float((ans.get(k) or {}).get("noul", 0.5)), 0.0), 1.0) for k in questions}
+        return {**got, "parts": {}}
     questions = {k: {"type": "noul", "instructions": q} for k, q in PARTS.items()}
     ans = jev.decide(state, questions)
     parts = {k: min(max(float((ans.get(k) or {}).get("noul", 0.5)), 0.0), 1.0) for k in questions}
@@ -160,14 +173,14 @@ def band(p: float, sure: float) -> str:
     return "unsure"
 
 
-def which_are_entries(jev, posts: list[dict]) -> list[float]:
+def which_are_entries(jev, posts: list[dict], event: str = "Fly.io Hacksgiving") -> list[float]:
     """For each post, the probability that it presents someone's own entry."""
     if not posts:
         return []
     state = {"posts": [{"n": i, "author": p.get("author"), "text": _clip(p.get("text") or "", 700),
                         "links": p.get("links", [])[:5]} for i, p in enumerate(posts)]}
     questions = {f"post_{i}": {"type": "noul", "instructions": (
-        f"Is post n={i} its author presenting a project they built for Fly.io Hacksgiving "
+        f"Is post n={i} its author presenting a project they built for {event} "
         "(their own entry, a demo or a progress update), rather than an announcement, a question, "
         "a reply about someone else's project, or general chatter?")} for i in range(len(posts))}
     ans = jev.decide(state, questions)

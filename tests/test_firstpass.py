@@ -321,6 +321,22 @@ class Mail(unittest.TestCase):
         self.assertEqual(res["total"], len(want))
         self.assertGreater(len(want), 1)
 
+    def test_event_config_drives_rules_and_search(self):
+        from firstpass import config
+        rules = {"is_actor": {"label": "Is an Actor", "question": "Is this an Apify Actor?"},
+                 "priced_per_event": {"label": "Pay per event", "question": "Is it priced per event or usage?"}}
+        a = make_agent(event_name="Other Challenge", event_rules=rules, github_query="otherthing created:>={start}",
+                       event_start="2025-11-03", platform_checks=False, forum_query="", bluesky_query="", x_source="")
+        a.sync()
+        self.assertEqual(a.github.searches, ["otherthing created:>=2025-11-03"])
+        done = a.store.entries("checked")
+        self.assertTrue(done)
+        for e in done:
+            self.assertEqual(set(e["rules"]), set(rules))  # scored against this rulebook only
+            self.assertFalse({"gateway", "sprite", "live"} & {c["id"] for c in e["checks"]})
+        make_agent()  # a default agent puts Hacksgiving's rules back
+        self.assertEqual(config.RULES, config.HACKSGIVING_RULES)
+
     def test_triggers_by_kind(self):
         f = scan_tarball(fakes.make_tarball("r-abc", {
             ".github/workflows/tick.yml": 'on:\n  schedule:\n    - cron: "0 * * * *"\n',

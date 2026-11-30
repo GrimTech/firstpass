@@ -293,6 +293,7 @@ class FakeGitHub:
                 for d in dates[:per_page]]
 
     def search_repos(self, query, pages=4):
+        self.searches = getattr(self, "searches", []) + [query]
         return [self.repo(k) for k, r in self.repos.items() if r.get("searchable")]
 
     def tarball(self, full, ref, max_bytes):

@@ -33,6 +33,24 @@ RULE_LABELS: dict[str, str] = {
     "built_this_week": "Built this week",
     "acts_on_its_own": "Acts on its own",
 }
+HACKSGIVING_RULES = dict(RULES)
+HACKSGIVING_LABELS = dict(RULE_LABELS)
+
+
+def apply_event(event_rules: dict | None) -> None:
+    """Make the event's rulebook the one every module uses. RULES and RULE_LABELS are
+    changed in place, so modules that imported them see the change. An empty rulebook
+    restores Hacksgiving's."""
+    rules = {k: str(v.get("question") or "") for k, v in (event_rules or {}).items() if isinstance(v, dict)}
+    labels = {k: str(v.get("label") or k) for k, v in (event_rules or {}).items() if isinstance(v, dict)}
+    RULES.clear()
+    RULE_LABELS.clear()
+    RULES.update(rules or HACKSGIVING_RULES)
+    RULE_LABELS.update(labels if rules else HACKSGIVING_LABELS)
+
+
+def is_hacksgiving() -> bool:
+    return RULES == HACKSGIVING_RULES
 
 # Tags for clustering. Fixed so the index can count them.
 TAGS: dict[str, str] = {
@@ -68,6 +86,18 @@ class Config:
     event_start: str = "2026-11-23"
     event_end: str = "2026-11-30T07:59:59Z"  # midnight PST, Sunday 29 November
     event_tag: str = "flydotio"  # entries tag this account
+    # What the event is, in one sentence, for the decider.
+    event_about: str = ("Fly.io Hacksgiving 2026: an agent that runs on Fly.io Sprites using at least one connector, "
+                        "built during 23-29 November 2026.")
+    # The rulebook. Empty means Hacksgiving's four rules (RULES below), scored through Jev's small
+    # questions. Any other event gives its own: {"key": {"label": "...", "question": "..."}}, and
+    # each rule is asked of Jev as written.
+    event_rules: dict = field(default_factory=dict)
+    # Extra evidence the scanner collects for this event: lines and file paths matching these.
+    event_hint_regex: str = ""
+    event_file_regex: str = ""
+    # Sprites-specific code checks (gateway, Sprite code, connectors, live URL, @flydotio post).
+    platform_checks: bool = True
     # Where X posts come from: "exa" (Exa's tweet search), "apify" (an X search Actor) or "" (off).
     # Exa removed its "tweet" category and returns nothing for x.com (tested 2026-11-27), so the
     # Exa path is kept only in case that changes. Off until a working X source is chosen.

@@ -1,8 +1,10 @@
 # How First Pass works
 
-First Pass is a hackathon judge's assistant. It finds every Hacksgiving entry on its own, reads each entry's code, works out whether the entry meets the four rules, and writes up what it found. When it can't decide something with at least 80% confidence, it hands that question to a human judge instead of guessing.
+First Pass is a first-pass reviewer for any pile of submissions and a rulebook. It finds the submissions on its own, checks each one against written rules with evidence from its code, settles the clear cases, and hands only the judgment calls to a human, with the exact reason. When it can't decide something with at least 80% confidence, it asks a human instead of guessing.
 
-Figures in this document were measured on the live Sprite on 27 November 2026.
+This document follows its main real run: **Hacksgiving 2026**, the hackathon it was built for, with about 290 entries scored live. The event is configuration (name, search terms, dates, the rules' wording), and the same code also ran on a second, unrelated set: the Apify $1M Challenge, with Apify's own rules. The same approach fits marketplace and app-store review, conference talk proposals, grant and accelerator applications, take-home coding tests, and checking contributions against an open-source contributing guide.
+
+Figures were measured on the live Sprite between 27 and 30 November 2026; some counts have grown since.
 
 ---
 
