@@ -249,7 +249,13 @@ def connector_strength(f: dict) -> str:
 
 
 FIXTURE_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|fixtures?|mocks?|examples?|samples?|demo\w*|testdata)(/|$)"
-                          r"|(fixture|mock|demo|sample|example)s?\.[a-z]+$|\.(test|spec)\.[jt]sx?$|(^|/)test_[^/]+$")
+                          r"|(fixture|mock|demo|sample|example)s?\.[a-z]+$|\.(test|spec)\.[jt]sx?$|(^|/)test_[^/]+$"
+                          r"|_test\.(go|py|rb|exs?)$|_spec\.rb$")
+# Files that hold attack examples on purpose: a project's own injection tests or eval corpus.
+ATTACK_PATH = re.compile(r"(?i)attack|adversar|inject|red[_-]?team|jailbreak|(^|/)evals?(/|_|\.)|canary|payload")
+# A docs line that describes injection (and usually the defence) rather than attempting it.
+DESCRIBES = re.compile(r"(?i)injection|attack|defen[cs]|mitigat|e\.g\.|for example|such as|untrusted|treat(ed|s)? as|"
+                       r"wrapped|sanitiz|we (block|detect|flag|strip)")
 # Marketing sites, mockups and docs folders describe the agent; they aren't the agent.
 DOC_PATH = re.compile(r"(?i)(^|/)(docs?|mockups?|landing|marketing|website|www|slides|design|blog)(/|$)"
                       r"|(^|/)apps?/(site|landing|marketing|docs?)/")
@@ -325,7 +331,11 @@ def _scan_text(path: str, text: str, facts: dict) -> None:
                 _add(facts["secrets"] if evidence else facts["secrets_fixtures"], {"kind": skind, "at": f"{path}:{i}"}, 10)
         m = INJECTION.search(line) if kind != "snapshot" else None
         if m:
-            _add(facts["injection_quoted" if _quoted(line, m.start()) else "injection"], _hit(path, i, line), 5)
+            # Only an unquoted instruction in the project's own code or docs counts as an attempt. Tests,
+            # fixtures, attack corpora and docs explaining a defence are the project protecting itself.
+            example = (_quoted(line, m.start()) or kind == "fixture" or FIXTURE_PATH.search(path) or ATTACK_PATH.search(path)
+                       or (kind == "doc" and DESCRIBES.search(line)))
+            _add(facts["injection_quoted" if example else "injection"], _hit(path, i, line), 5)
         for u in re.findall(r"https://[a-z0-9][a-z0-9-]{0,62}\.sprites\.app[^\s<>\"'\)\]`]*", line, re.I):
             u = u.rstrip(".,;:!?")
             if u not in facts["sprite_urls"]:

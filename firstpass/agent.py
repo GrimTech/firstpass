@@ -516,6 +516,12 @@ class FirstPass:
     def local_now(self) -> datetime:
         return datetime.now(timezone.utc) + timedelta(hours=self.cfg.utc_offset)
 
+    def _calls_key(self, e: dict) -> str:
+        """What a judge would call a change: the rule calls and whether there's a flag."""
+        calls = report.rule_calls(e, self.cfg.sure)
+        flags = sorted(n for n in e.get("needs_human") or [] if not any(n.startswith(l) for l in RULE_LABELS.values()))
+        return json.dumps([sorted(calls.items()), [f[:40] for f in flags]])
+
     def maybe_digest(self, force: bool = False) -> bool:
         if not self.mail or not self.cfg.owners:
             return False
@@ -527,16 +533,24 @@ class FirstPass:
         since = self.store.get("digest_at") or "0000"
         done = self.store.entries("checked")
         new = [e for e in done if (e.get("first_seen") or "") > since]
-        changed = [e for e in done if (e.get("checked_at") or "") > since]
-        needs = [e for e in changed if e.get("needs_human")]
+        # "Need you" lists only what's news: new entries that need a human, and entries whose rule
+        # calls changed since the last digest. A re-check that changes nothing isn't news.
+        before = json.loads(self.store.get("digest_calls") or "null")
+        calls = {str(e["id"]): self._calls_key(e) for e in done}
+        new_ids = {e["id"] for e in new}
+        needs = [e for e in done if e.get("needs_human") and (
+            e["id"] in new_ids or (before is not None and before.get(str(e["id"])) != calls[str(e["id"])]))]
+        all_needs = sum(1 for e in done if e.get("needs_human"))
         if not (new or needs) and not force:
             self.store.set("digest_day", today)
             return False
         idx = self.store.get("box_index_id")
-        subject, text, html = report.digest(new, needs, len(done), self.box.link(idx) if idx else None, self.box.link)
+        subject, text, html = report.digest(new, needs, len(done), self.box.link(idx) if idx else None, self.box.link,
+                                            all_needs=all_needs)
         for to in sorted(self.cfg.owners):
             self._send(to, subject, text, html)
         self.store.set("digest_day", today)
         self.store.set("digest_at", now())
+        self.store.set("digest_calls", json.dumps(calls))
         self.store.event("digest", {"new": len(new), "needs": len(needs)})
         return True

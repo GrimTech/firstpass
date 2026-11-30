@@ -151,21 +151,33 @@ def _row(e: dict, link) -> str:
             + (f"<br><span style='color:#a0522d'>Needs you: {html.escape(why)}</span>" if why else "") + "</li>")
 
 
-def digest(new: list[dict], needs: list[dict], total: int, index_link: str | None, link) -> tuple[str, str, str]:
+DIGEST_MAX = 25  # per list; the rest are in INDEX.md
+
+
+def digest(new: list[dict], needs: list[dict], total: int, index_link: str | None, link,
+           all_needs: int | None = None) -> tuple[str, str, str]:
+    all_needs = len(needs) if all_needs is None else all_needs
     subject = f"First Pass: {len(new)} new, {len(needs)} need you"
-    text = [f"{len(new)} new entries since the last digest, {total} in all. {len(needs)} need a human."]
+    head = (f"{len(new)} new entries since the last digest, {total} in all. {all_needs} need a human in all; "
+            f"{len(needs)} of those are new or changed since the last digest.")
+    more = lambda xs: [f"- and {len(xs) - DIGEST_MAX} more in the index"] if len(xs) > DIGEST_MAX else []  # noqa: E731
+    text = [head]
     if needs:
-        text += ["", "Need you:"] + [f"- {title(e)}: {'; '.join(e['needs_human'])}" for e in needs]
+        text += ["", "Need you (new or changed):"] + [f"- {title(e)}: {'; '.join(e['needs_human'])}"
+                                                      for e in needs[:DIGEST_MAX]] + more(needs)
     if new:
-        text += ["", "New:"] + [f"- {title(e)}: {e.get('one_liner') or ''}" for e in new]
+        text += ["", "New:"] + [f"- {title(e)}: {e.get('one_liner') or ''}" for e in new[:DIGEST_MAX]] + more(new)
     if index_link:
         text += ["", f"Index: {index_link}"]
-    h = f"<p>{len(new)} new entries since the last digest, {total} in all. <b>{len(needs)} need a human.</b></p>"
+    h = f"<p>{html.escape(head)}</p>"
     if needs:
-        h += "<p style='margin-bottom:4px'><b>Need you</b></p><ul>" + "".join(_row(e, link) for e in needs) + "</ul>"
+        h += ("<p style='margin-bottom:4px'><b>Need you (new or changed)</b></p><ul>"
+              + "".join(_row(e, link) for e in needs[:DIGEST_MAX])
+              + (f"<li>and {len(needs) - DIGEST_MAX} more in the index</li>" if len(needs) > DIGEST_MAX else "") + "</ul>")
     others = [e for e in new if e not in needs]
     if others:
-        h += "<p style='margin-bottom:4px'><b>New</b></p><ul>" + "".join(_row(e, link) for e in others) + "</ul>"
+        h += ("<p style='margin-bottom:4px'><b>New</b></p><ul>" + "".join(_row(e, link) for e in others[:DIGEST_MAX])
+              + (f"<li>and {len(others) - DIGEST_MAX} more in the index</li>" if len(others) > DIGEST_MAX else "") + "</ul>")
     if index_link:
         h += f'<p><a href="{index_link}">Open the index in Box</a></p>'
     return subject, "\n".join(text), _wrap(h)

@@ -143,6 +143,14 @@ def _live(probes: list[dict]) -> dict:
     return _c("live", "Live Sprite URL answers", "fail", f"{p['url']}: {p.get('status') or p.get('note')}")
 
 
+# An outside provider's key, as opposed to the app's own secrets (PING_TOKEN, DOWNLOAD_SECRET...).
+PROVIDER_KEY = re.compile(
+    r"(?i)openai|anthropic|claude|gemini|google|ollama|openrouter|mistral|groq|cohere|together|fireworks|deepgram"
+    r"|elevenlabs|assembly|pinecone|box_|agentmail|apify|exa_|tavily|firecrawl|linkup|steel|github|gh_|slack|telegram"
+    r"|discord|notion|stripe|supabase|neon|upstash|resend|sendgrid|twilio|pushover|sentry|linear|huggingface|hf_|replicate"
+    r"|jev|typesafe|aws_|azure|llm_|model_|sprites?_token|fly_api")
+
+
 def verify_claims(claims: list[dict], facts: dict | None) -> list[dict]:
     """Match what the entrant says against what the code shows."""
     code = (facts or {}).get("code")
@@ -185,10 +193,18 @@ def verify_claims(claims: list[dict], facts: dict | None) -> list[dict]:
                 verdict, ev = ("mentioned only", f"named in {seen[hit]}, no gateway call seen with it") if hit else (
                     "not found", f"no sign of {detail or 'it'} in the code")
         elif kind == "no_keys":
+            provider = [k for k in code["env_keys"] if PROVIDER_KEY.search(k)]
+            own = [k for k in code["env_keys"] if k not in provider]
             if code["secrets"] or code["env_files"]:
                 verdict, ev = "contradicted", "key-shaped strings or .env files are committed"
-            elif code["env_keys"]:
-                verdict, ev = "contradicted", "reads " + ", ".join(list(code["env_keys"])[:4]) + " from the environment"
+            elif provider and not code["gateway"]:
+                verdict, ev = "contradicted", "reads " + ", ".join(provider[:4]) + " from the environment and never uses the gateway"
+            elif provider:
+                verdict, ev = "partly", ("uses the gateway, but also reads " + ", ".join(provider[:4])
+                                         + " (perhaps a local fallback)")
+            elif code["gateway"] and own:
+                verdict, ev = "backed", (f"gateway used ({code['gateway'][0]['at']}); the only secrets read are its own: "
+                                         + ", ".join(own[:3]))
             elif code["gateway"]:
                 verdict, ev = "backed", f"gateway used ({code['gateway'][0]['at']}), no key variables read"
             else:
