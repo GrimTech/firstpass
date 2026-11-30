@@ -342,6 +342,23 @@ class Mail(unittest.TestCase):
         statuses = {p["url"]: p["status"] for p in (a.store.post(f"https://github.com/{n}") for n in asked) if p}
         self.assertTrue(all(v == ("chatter" if "lantern" in u else "entry") for u, v in statuses.items()), statuses)
 
+    def test_forwarding_a_known_or_set_aside_repo(self):
+        from firstpass import sources as src
+        known = next(e for e in self.agent.store.entries("checked") if e.get("repo"))
+        self.mail.deliver("judge@example.com", "fyi", f"https://github.com/{known['repo']}")
+        self.agent.sync(find=False)
+        self.assertIn("I already have this entry", self.mail.outbox[-1]["text"])
+        # a repo the wide search had set aside: forwarding it brings it in
+        p = src.from_github_repo({"full_name": "zed/aside", "html_url": "https://github.com/zed/aside"})
+        self.agent.store.add_post(p, 0.1, "chatter", None)
+        self.agent.github.repos["zed/aside"] = dict(samples.REPOS["ada-dev/cronbox"], full_name="zed/aside")
+        self.mail.deliver("judge@example.com", "add", "https://github.com/zed/aside")
+        self.agent.sync(find=False)
+        self.assertIn("Thanks, I added this entry", self.mail.outbox[-1]["text"])
+        post = self.agent.store.post("https://github.com/zed/aside")
+        self.assertEqual(post["status"], "entry")
+        self.assertIsNotNone(post["entry_id"])
+
     def test_borderline_wide_repos(self):
         from firstpass import sources as src
         a = make_agent(github_query="", github_wide_query="x", forum_query="", bluesky_query="", x_source="")

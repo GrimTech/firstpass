@@ -137,6 +137,11 @@ class Store:
              json.dumps(p.get("links", [])), p_entry, status, now()),
         )
 
+    def claim_post(self, url: str, entry_id: int, p_entry: float | None) -> None:
+        """A post that was set aside (or unfiled) now belongs to an entry, e.g. a judge forwarded it."""
+        self._x("UPDATE posts SET entry_id=?, status='entry', p_entry=MAX(COALESCE(p_entry, 0), COALESCE(?, 0))"
+                " WHERE url=? AND (entry_id IS NULL OR status='chatter')", (entry_id, p_entry, url))
+
     def posts_for(self, entry_id: int) -> list[dict]:
         return [row(r) for r in self._q(
             "SELECT * FROM posts WHERE entry_id=? ORDER BY created_at", (entry_id,))]

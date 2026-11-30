@@ -214,25 +214,36 @@ def answer(text: str, entries: list[dict], link, why: dict | None = None, total:
     return t, _wrap(h)
 
 
-def added(entries: list[dict], link) -> tuple[str, str]:
+def added(entries: list[dict], link, known: set | None = None) -> tuple[str, str]:
     if not entries:
         return answer("I couldn't find a post or GitHub link in that email, so nothing was added.", [], link)
     n = len(entries)
-    head = (f"Thanks, I added {'this entry' if n == 1 else f'these {n} entries'} and checked "
-            f"{'it' if n == 1 else 'them'} against the {len(RULES)} rules. A rule is yes or no only at 80% "
-            "confidence; anything less is left for a judge.")
+    known = known or set()
+    old = sum(1 for e in entries if e["id"] in known)
+    rule_note = (f"Each is checked against the {len(RULES)} rules; a rule is yes or no only at 80% confidence, "
+                 "anything less is left for a judge.")
+    if old == n:
+        head = (f"I already have {'this entry' if n == 1 else f'these {n} entries'}. Here's where "
+                f"{'it stands' if n == 1 else 'they stand'}. {rule_note}")
+    elif old == 0:
+        head = (f"Thanks, I added {'this entry' if n == 1 else f'these {n} entries'} and checked "
+                f"{'it' if n == 1 else 'them'} against the {len(RULES)} rules. A rule is yes or no only at 80% "
+                "confidence; anything less is left for a judge.")
+    else:
+        head = f"Thanks: {n - old} new, checked now; {old} I already had. {rule_note}"
     text, items = [head, ""], []
     for e in entries:
         calls = rule_calls(e, 0.8)
         rules = " · ".join(f"{MARK[calls[k]]} {RULE_LABELS[k][:1].lower() + RULE_LABELS[k][1:]}" for k in RULES if k in calls)
         need = e.get("needs_human") or []
         href = link(e["box_dossier_id"]) if e.get("box_dossier_id") else None
-        text += [f"{title(e)}: {e.get('one_liner') or ''}", f"  {rules}",
+        seen = f" (already had it; checked {(e.get('checked_at') or '')[:10]})" if e["id"] in known else ""
+        text += [f"{title(e)}{seen}: {e.get('one_liner') or ''}", f"  {rules}",
                  "  " + ("For a judge to check: " + "; ".join(need) if need else "Nothing for a judge to check."),
                  *([f"  Full notes: {href}"] if href else []), ""]
         name = f'<a href="{href}">{html.escape(title(e))}</a>' if href else html.escape(title(e))
         items.append(
-            f"<li style='margin-bottom:10px'><b>{name}</b>: {html.escape(e.get('one_liner') or '')}"
+            f"<li style='margin-bottom:10px'><b>{name}</b>{html.escape(seen)}: {html.escape(e.get('one_liner') or '')}"
             f"<br><span style='color:#555'>{html.escape(rules)}</span><br>"
             + (f"<span style='color:#a0522d'>For a judge to check: {html.escape('; '.join(need))}</span>" if need
                else "<span style='color:#2f6f3e'>Nothing for a judge to check.</span>") + "</li>")

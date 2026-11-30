@@ -311,6 +311,11 @@ class FirstPass:
                 e = self.store.entry(self.store.add_entry(akey, None, author))
                 self.log(f"new entry #{e['id']}: post by @{author}, no code link yet")
         self.store.add_post(post, p_entry, "entry", e["id"])
+        self.store.claim_post(post["url"], e["id"], p_entry)  # if it was set aside before
+        for u in post.get("links") or []:  # the repo's own post, if a search had set it aside
+            if u.rstrip("/").lower().endswith(f"github.com/{e.get('repo') or ''}") and e.get("repo"):
+                for r in self.store._q("SELECT url FROM posts WHERE lower(url)=?", (u.rstrip("/").lower(),)):
+                    self.store.claim_post(r["url"], e["id"], p_entry)
         if e["status"] != "new":
             self.store.update_entry(e["id"], status="new")  # re-check with the new post
         return e["id"]
@@ -532,6 +537,7 @@ class FirstPass:
         posts = sources.from_email(body, sender, msg.get("timestamp"))
         if posts:
             ids = []
+            had = {e["id"] for e in self.store.entries("checked")}
             for p in posts[:5]:
                 if self.store.post(p["url"]):
                     old = self.store.post(p["url"])
@@ -543,7 +549,8 @@ class FirstPass:
                 if self.store.entry(i)["status"] != "checked":
                     self.check(i)
             self.write_index()
-            self.mail.reply(msg, *report.added([self.store.entry(i) for i in dict.fromkeys(ids)], self.box.link))
+            self.mail.reply(msg, *report.added([self.store.entry(i) for i in dict.fromkeys(ids)], self.box.link,
+                                               known={i for i in ids if i in had}))
             return
         result = self.answer(body)
         self.mail.reply(msg, *report.answer(result["answer"], result["entries"], self.box.link, result["why"], result["total"]))
