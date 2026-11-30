@@ -7,7 +7,7 @@ clear cases, and hands only the judgment calls to a human, with the exact reason
 Anything it can't decide with **80% confidence either way goes to a human**. It never runs submitted code,
 never contacts the people who submitted, and never ranks.
 
-**The proof: Hacksgiving 2026.** First Pass ran all week against the hackathon it was built for: about 290
+**The proof: Hacksgiving 2026.** First Pass ran all week against the hackathon it was built for: over 330
 real entries found on GitHub, the Fly forum and Bluesky, each scored live against the four rules. Judges get
 a dossier per entry in Box, a daily digest, and answers to emailed questions ("which entries need a human?"
 comes back in about 30 seconds with the complete list).
