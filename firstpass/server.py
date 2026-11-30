@@ -126,7 +126,7 @@ def render(agent: FirstPass, private: bool) -> str:
     entries = st.entries()
     done = [e for e in entries if e["status"] == "checked"]
     needs = [e for e in done if e.get("needs_human")]
-    chatter = st.db.execute("SELECT COUNT(*) n FROM posts WHERE status='chatter'").fetchone()["n"]
+    chatter = st.count("SELECT COUNT(*) FROM posts WHERE status='chatter'")
     tiles = "".join(f'<div class="tile"><b>{n}</b>{label}</div>' for n, label in (
         (len(done), "entries checked"), (len(needs), "need a human"),
         (len(entries) - len(done), "waiting"), (chatter, "posts set aside")))

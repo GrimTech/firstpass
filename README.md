@@ -78,6 +78,8 @@ leans "no". On 25 real entries this cut the rule calls left for a human by about
 "needs a human" now says which part was unclear, e.g. *"Acts on its own? (61%: schedule 60%, webhook 82%,
 loop 70%, does real work 61%)"*.
 
+Entries are checked six at a time (`check_workers`): a full re-score of about 300 entries takes under 10 minutes.
+
 A rule call is "yes" at 0.8 or more and "no" at 0.2 or less (`sure` in the config). Anything in between goes
 to a human. When an entry's repo gets new pushes, First Pass re-checks it (at most every 6 hours).
 

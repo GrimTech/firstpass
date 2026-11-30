@@ -178,16 +178,16 @@ An entry that's already been checked is checked again if its repo gets new commi
 
 | Measure | Value |
 |---|---|
-| Entries checked | 292, all of them, on 30 November 2026 |
+| Entries checked | 296, all of them, on 30 November 2026 |
 | Posts found | 306: 284 GitHub, 13 Bluesky, 9 forum; 8 set aside as chatter |
-| Need a human | 197 entries (161 of 1,168 rule calls unsure; the rest are firm yes or no) |
-| Time to check one entry | about 10 seconds (22 entries took 4 min 13 s, including a search) |
+| Need a human | 199 entries (165 of 1,184 rule calls unsure; the rest are firm yes or no) |
+| Time to check one entry | about 10 seconds, almost all waiting on GitHub, the models, Box and Pinecone. Six are checked at once (`check_workers`), so a full re-score of 252 entries took 7 minutes instead of about 45 |
 | Email question to reply | 31 seconds (sent 22:19:08, reply 22:19:39) |
 | Model spend so far | $0.55 of a $3 OpenRouter cap, for three full scoring runs and about 25 questions. Jev itself costs about $0.00001 per call |
 | Store size | 1.1 MB |
 | Code | 3,665 lines of Python in 16 files, plus 384 lines of tests |
 
-The bottleneck is waiting on the model: two calls per entry (summary, then rules), plus one batched "is this an entry?" call for forum and Bluesky posts. Downloading and scanning code takes about a second. Cost isn't a constraint at this scale; time is.
+The bottleneck is waiting on the network, which is why entries are checked six at a time. Per entry, most of the wait is the model: two calls per entry (summary, then rules), plus one batched "is this an entry?" call for forum and Bluesky posts. Downloading and scanning code takes about a second. Cost isn't a constraint at this scale; time is.
 
 ---
 
@@ -196,7 +196,7 @@ The bottleneck is waiting on the model: two calls per entry (summary, then rules
 - **Connector detection reads code, it doesn't watch it run.** When the code shows a request through the gateway to a named service, code decides "calls the gateway" (95%) instead of asking Jev. *Trap:* the obvious extra step, showing Jev the request lines and code's own grade, made things worse. Jev read a "weak" grade as a no, and even the plain facts raised its doubt: in an A/B test on 40 random entries, unsure calls went from 20 to 26 with them shown, and stayed at 20 without. "Uses a connector" unsure fell from 5 to 3 on that sample with code deciding the strong cases. A connector reached only through a helper in another file, or a URL built at runtime, can still be missed.
 - **Connector names are still textual.** A connector counts when it's named within 8 lines of a gateway call, so "uses Pinecone" means "names Pinecone next to a gateway call", not "was seen calling it". OpenAI, Anthropic, Gemini and Resend are real Sprites connectors, so they count.
 - **Claim sorting depends on the writer model.** A claim like "runs on Fly.io Sprites; uses four connectors" used to be filed as a connector called "Fly.io Sprites" and marked not found. Such claims are now tested against the Sprite checks and the connector count, so Doris's gets "partly: 3 connectors seen". Other odd phrasings may still slip through.
-- **Some rules are hard to settle from code.** 197 of 292 entries need a human. The commonest reasons are "acts on its own" (121 entries, counting both "probably not" and "unsure"), "uses a connector" (92) and a claim the code contradicts (50). Splitting Jev's questions cut the unsure rule calls by a quarter (199 to 150 on the same 283 entries), and "acts on its own" by a third (91 to 62), but it's still the hardest rule: many agents are triggered by something outside their repo.
+- **Some rules are hard to settle from code.** 199 of 296 entries need a human. The commonest reasons are "acts on its own" (124 entries, counting both "probably not" and "unsure"), "runs on a Sprite" (82), "uses a connector" (80) and a claim the code contradicts (57). On the same 283 entries, splitting Jev's questions and letting code settle strong connector evidence cut the unsure rule calls from 199 to 147, and "uses a connector" unsure from 33 to 26. "Acts on its own" is still the hardest: many agents are triggered by something outside their repo.
 - **X isn't searched**, so an entry announced only on X is missed unless a judge forwards it.
 - **Ollama is unused.** OpenRouter's Gemma does the writing, which is the same model Ollama would have served.
 - **Box names can't be fixed.** The folder `007 None` keeps its name, because Box through the gateway can't rename.

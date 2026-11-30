@@ -91,6 +91,20 @@ class Store:
             self.db.commit()
             return cur
 
+    def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        """A read, fetched in full under the lock: entries are checked in parallel threads
+        that share this one connection."""
+        with self._lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def _one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
+        rows = self._q(sql, args)
+        return rows[0] if rows else None
+
+    def count(self, sql: str, args: tuple = ()) -> int:
+        r = self._one(sql, args)
+        return int(r[0]) if r else 0
+
     @staticmethod
     def _enc(cols: dict) -> dict:
         return {k: (json.dumps(v, ensure_ascii=False) if k in JSON_COLS and not isinstance(v, str) else v)
@@ -98,7 +112,7 @@ class Store:
 
     # -- kv / events
     def get(self, k: str, default: str | None = None) -> str | None:
-        r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+        r = self._one("SELECT v FROM kv WHERE k=?", (k,))
         return r["v"] if r else default
 
     def set(self, k: str, v: str) -> None:
@@ -109,11 +123,11 @@ class Store:
                 (now(), kind, detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)))
 
     def recent_events(self, n: int = 40) -> list[dict]:
-        return [dict(r) for r in self.db.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (n,))]
+        return [dict(r) for r in self._q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (n,))]
 
     # -- posts
     def post(self, url: str) -> dict | None:
-        return row(self.db.execute("SELECT * FROM posts WHERE url=?", (url,)).fetchone())
+        return row(self._one("SELECT * FROM posts WHERE url=?", (url,)))
 
     def add_post(self, p: dict, p_entry: float | None, status: str, entry_id: int | None) -> None:
         self._x(
@@ -124,7 +138,7 @@ class Store:
         )
 
     def posts_for(self, entry_id: int) -> list[dict]:
-        return [row(r) for r in self.db.execute(
+        return [row(r) for r in self._q(
             "SELECT * FROM posts WHERE entry_id=? ORDER BY created_at", (entry_id,))]
 
     def move_posts(self, from_id: int, to_id: int) -> None:
@@ -132,10 +146,10 @@ class Store:
 
     # -- entries
     def entry(self, entry_id: int) -> dict | None:
-        return row(self.db.execute("SELECT * FROM entries WHERE id=?", (entry_id,)).fetchone())
+        return row(self._one("SELECT * FROM entries WHERE id=?", (entry_id,)))
 
     def entry_by_key(self, key: str) -> dict | None:
-        return row(self.db.execute("SELECT * FROM entries WHERE key=?", (key,)).fetchone())
+        return row(self._one("SELECT * FROM entries WHERE key=?", (key,)))
 
     def add_entry(self, key: str, repo: str | None, author: str | None) -> int:
         cur = self._x("INSERT INTO entries(key,repo,author,first_seen,updated_at) VALUES(?,?,?,?,?)",
@@ -152,14 +166,14 @@ class Store:
 
     def entries(self, status: str | None = None) -> list[dict]:
         if status:
-            rs = self.db.execute("SELECT * FROM entries WHERE status=? ORDER BY id", (status,))
+            rs = self._q("SELECT * FROM entries WHERE status=? ORDER BY id", (status,))
         else:
-            rs = self.db.execute("SELECT * FROM entries ORDER BY id")
+            rs = self._q("SELECT * FROM entries ORDER BY id")
         return [row(r) for r in rs]
 
     # -- mail
     def seen(self, message_id: str) -> bool:
-        return self.db.execute("SELECT 1 FROM seen_mail WHERE message_id=?", (message_id,)).fetchone() is not None
+        return self._one("SELECT 1 FROM seen_mail WHERE message_id=?", (message_id,)) is not None
 
     def mark_seen(self, message_id: str) -> None:
         self._x("INSERT OR IGNORE INTO seen_mail(message_id, at) VALUES(?,?)", (message_id, now()))

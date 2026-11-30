@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import re
 import urllib.parse
 
@@ -326,7 +327,15 @@ class FallbackDecider:
     def __init__(self, primary, backup=None, *, names=("TypeSafe", "OpenRouter"), on_fallback=None):
         self.primary, self.backup, self.names = primary, backup, names
         self.on_fallback = on_fallback or (lambda why: None)
-        self.last = ""
+        self._local = threading.local()  # entries are checked in parallel: "who answered" is per thread
+
+    @property
+    def last(self) -> str:
+        return getattr(self._local, "last", "")
+
+    @last.setter
+    def last(self, v: str) -> None:
+        self._local.last = v
 
     def decide(self, state, questions: dict) -> dict:
         try:

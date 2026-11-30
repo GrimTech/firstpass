@@ -121,6 +121,9 @@ class Config:
     # Re-check an entry when its repo changes, but at most this often.
     recheck_hours: float = 6
     max_new_per_sync: int = 15
+    # Entries checked at the same time. Checking is almost all waiting on GitHub, the models,
+    # Box and Pinecone, so a few in parallel cut a 300-entry run from ~50 minutes to ~10.
+    check_workers: int = 6
     max_repo_mb: int = 40
 
     box_url: str = "https://api.box.com"

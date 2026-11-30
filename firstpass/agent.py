@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 
@@ -284,7 +285,7 @@ class FirstPass:
                     due.append(e)
                 else:
                     self.store.update_entry(e["id"], checked_at=now())
-        for e in due[: self.cfg.max_new_per_sync]:
+        def one(e):
             try:
                 self.check(e["id"])
                 rep["checked"].append(e["id"])
@@ -293,6 +294,16 @@ class FirstPass:
                 self.store.event("error", {"entry": e["id"], "error": str(ex)[:300]})
                 rep["errors"].append(f"#{e['id']}: {str(ex)[:120]}")
                 self.log(f"check #{e['id']} failed: {ex}")
+
+        batch = due[: self.cfg.max_new_per_sync]
+        workers = max(1, min(int(self.cfg.check_workers or 1), len(batch) or 1))
+        if workers == 1:
+            for e in batch:
+                one(e)
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="check") as pool:
+                list(pool.map(one, batch))
+            rep["checked"].sort()
 
     def _probes(self, e: dict, posts: list[dict], facts: dict | None) -> list[dict]:
         if e.get("probes") and _hours_since(e.get("probed_at")) < 12:

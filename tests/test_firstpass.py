@@ -350,6 +350,34 @@ class Mail(unittest.TestCase):
             "schedule": [".github/workflows/tick.yml:3"], "webhook": ["server.py:1"],
             "loop": ["worker.py:2"], "service": ["deploy.sh:1"]})
 
+    def test_parallel_checks_match_one_at_a_time(self):
+        def run(workers):
+            a = make_agent(check_workers=workers)
+            a.sync()
+            return {e["key"]: (e["status"], e["rules"], e["needs_human"]) for e in a.store.entries()}
+        one, many = run(1), run(4)
+        self.assertGreater(len(one), 2)
+        self.assertEqual(one, many)
+
+    def test_who_answered_is_per_thread(self):
+        import threading
+        from firstpass.clients import FallbackDecider
+        Q = {"a": {"type": "noul", "instructions": "?"}}
+        good = type("G", (), {"decide": lambda self, s, q: {"a": {"type": "noul", "noul": 0.9}}})()
+        down = type("D", (), {"decide": lambda self, s, q: (_ for _ in ()).throw(OSError("x"))})()
+        flaky = type("F", (), {"decide": lambda self, s, q: down.decide(s, q) if s == "fail" else good.decide(s, q)})()
+        d = FallbackDecider(flaky, good)
+        seen = {}
+        barrier = threading.Barrier(2)
+        def worker(state):
+            d.decide(state, Q)
+            barrier.wait()  # both have answered before either reads "last"
+            seen[state] = d.last
+        ts = [threading.Thread(target=worker, args=(s,)) for s in ("ok", "fail")]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(seen, {"ok": "TypeSafe", "fail": "OpenRouter"})
+
     def test_connector_evidence_strength(self):
         strong = scan_tarball(fakes.make_tarball("r-abc", {"app/gateway.py": (
             'import os, requests\n'
